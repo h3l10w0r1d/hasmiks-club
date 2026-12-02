@@ -33,7 +33,9 @@ import { fileURLToPath } from 'node:url'
 // sparticuz's Linux-only binary wouldn't even execute — so branch on
 // Vercel's own `VERCEL` build-time env var rather than always using one.
 async function launchBrowser() {
-  if (process.env.VERCEL) {
+  // VERCEL / CF_PAGES: both are locked-down CI containers (no apt, missing
+  // shared libs) where only sparticuz's static Chromium launches.
+  if (process.env.VERCEL || process.env.CF_PAGES) {
     const [{ chromium }, { default: sparticuzChromium }] = await Promise.all([
       import('playwright-core'),
       import('@sparticuz/chromium'),
