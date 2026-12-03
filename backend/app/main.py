@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
-from app.routers import auth, members, events, content, admin, analytics, notifications, gallery, forum, payments, push, gift, packages, promo_admin
+from app.routers import auth, members, events, content, admin, analytics, notifications, gallery, forum, payments, push, gift, packages, promo_admin, blog
 from app.routers import settings as settings_router
 from app.routers import app_settings as app_settings_router
 from app.core.config import settings
@@ -15,6 +15,8 @@ from app.database import SessionLocal
 from app.models.user import User
 from app.models.event import Event
 from app.core import email as mailer
+from app.core.blog import publish_due_posts
+from app.core.eventtime import format_for_email
 # SUPERSEDED — billing.py's recurring-renewal job is no longer scheduled
 # (see _process_membership_renewals below and packages.router in its place).
 # from app.core import billing
@@ -62,7 +64,7 @@ async def _send_event_reminders() -> None:
                     user.email,
                     user.full_name,
                     event.title,
-                    event.event_date.strftime("%B %d, %Y at %H:%M"),
+                    format_for_email(event),
                     event.location,
                 )
     finally:
@@ -113,6 +115,22 @@ async def _expire_gifted_memberships() -> None:
         db.close()
 
 
+
+async def _publish_due_blog_posts() -> None:
+    """Flip scheduled posts whose publish_at has passed over to published.
+
+    Bookkeeping only — /blog serves anything whose publish_at has arrived
+    regardless of this job, so a missed run delays the admin list catching
+    up, never the post itself (see app/core/blog.py::publish_due_posts).
+    Runs every 15 minutes so a post dated 09:00 reads as published within
+    the hour rather than at the next daily tick.
+    """
+    db = SessionLocal()
+    try:
+        publish_due_posts(db)
+    finally:
+        db.close()
+
 # SUPERSEDED — recurring renewals no longer exist under the credit-package
 # model (see app/routers/packages.py); kept as a rollback reference, not
 # scheduled below (see lifespan()).
@@ -133,6 +151,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(_send_event_reminders, IntervalTrigger(hours=1), id="event_reminders", replace_existing=True)
     scheduler.add_job(_flag_no_shows, IntervalTrigger(hours=1), id="no_show_flags", replace_existing=True)
     scheduler.add_job(_expire_gifted_memberships, IntervalTrigger(hours=1), id="expire_gifted_memberships", replace_existing=True)
+    scheduler.add_job(_publish_due_blog_posts, IntervalTrigger(minutes=15), id="publish_blog_posts", replace_existing=True)
     # SUPERSEDED — no more recurring renewals to process under the
     # credit-package model, see _process_membership_renewals above.
     # scheduler.add_job(_process_membership_renewals, IntervalTrigger(hours=24), id="membership_renewals", replace_existing=True)
@@ -173,6 +192,7 @@ app.include_router(push.router)
 app.include_router(gift.router)
 app.include_router(packages.router)
 app.include_router(promo_admin.router)
+app.include_router(blog.router)
 
 
 @app.get("/health")

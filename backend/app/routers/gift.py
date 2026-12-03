@@ -23,6 +23,7 @@ from app.schemas.user import TokenOut, UserOut
 from app.core.deps import get_current_user
 from app.core import ameriabank
 from app.core import email as mailer
+from app.core.eventtime import format_for_email
 from app.core import promo as promo_core
 from app.core.config import settings
 from app.core.payment_log import log_gift_event
@@ -415,7 +416,7 @@ def _deliver_events_gift(db: Session, gift: GiftCard) -> None:
             qr_url = mailer.qr_image_url(f"HC-GT:{ticket.id}:{ticket.checkin_token}")
             tickets_for_email.append({
                 "event_title": event.title,
-                "event_date": event.event_date.strftime("%B %d, %Y at %H:%M"),
+                "event_date": format_for_email(event),
                 "location": event.location,
                 "qr_url": qr_url,
             })

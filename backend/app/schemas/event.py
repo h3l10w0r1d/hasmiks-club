@@ -16,6 +16,12 @@ class EventCreate(BaseModel):
     cover_url: Optional[str] = None
     ticket_price: Optional[Decimal] = None
     max_guest_tickets: Optional[int] = None
+    # IANA zone the wall clock above belongs to; the admin form sends a true
+    # UTC instant in event_date, this says how to write it back out.
+    timezone: str = "Asia/Yerevan"
+    # subscription | one_time | both — validated in the admin router, which
+    # also enforces that one_time/both carry a ticket_price.
+    access_mode: str = "subscription"
 
 
 class EventOut(BaseModel):
@@ -35,6 +41,11 @@ class EventOut(BaseModel):
     ticket_price: Optional[Decimal] = None
     max_guest_tickets: Optional[int] = None
     guest_seats_taken: int = 0
+    # No defaults on purpose: these are outputs, and a default would let a
+    # serializer that forgets the field quietly report "subscription" for an
+    # event that sells tickets. Required means a missed call site raises.
+    timezone: str
+    access_mode: str
 
     model_config = {"from_attributes": True}
 
@@ -64,6 +75,8 @@ class PublicEventOut(BaseModel):
     ticket_price: Optional[Decimal] = None
     guest_tickets_available: Optional[int] = None
     guest_tickets_full: bool = False
+    timezone: str
+    access_mode: str
 
     model_config = {"from_attributes": True}
 

@@ -9,6 +9,8 @@ import { cldOptimize } from '../utils/cloudinary'
 import { getMe } from '../api/members'
 import { sanitizeHtml } from '../utils/sanitizeHtml'
 import { yandexEmbedUrl } from '../utils/yandexMap'
+import { formatInZone } from '../utils/datetime'
+import GuestTicketCheckout from '../components/GuestTicketCheckout'
 import GlobalHeader from '../components/GlobalHeader'
 import ConfirmDialog from '../components/ConfirmDialog'
 
@@ -31,6 +33,9 @@ const copy = {
     error:        'Something went wrong — please try again.',
     past:         'This event has already happened.',
     viewOnMap:    'View on map',
+    buyTicket:    'Buy a ticket',
+    ticketOnly:   'This event is open to everyone — buy a one-time ticket, no membership needed.',
+    orMember:     'Already a member? Sign in to use a package credit instead.',
   },
   hy: {
     notFound:     'Հանդիպումը չի գտնվել',
@@ -50,14 +55,15 @@ const copy = {
     error:        'Ինչ-որ բան սխալ գնաց — խնդրում ենք կրկին փորձել:',
     past:         'Այս միջոցառումն արդեն կայացել է:',
     viewOnMap:    'Դիտել քարտեզի վրա',
+    buyTicket:    'Գնել տոմս',
+    ticketOnly:   'Այս միջոցառումը բաց է բոլորի համար. գնե՛ք միանվագ տոմս, անդամակցություն պետք չէ:',
+    orMember:     'Արդեն անդա՞մ եք: Մուտք գործե՛ք՝ փաթեթի այցելությունն օգտագործելու համար:',
   },
 }
 
-function formatDate(iso, lang) {
-  return new Date(iso).toLocaleDateString(
-    lang === 'hy' ? 'hy-AM' : 'en-GB',
-    { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' },
-  )
+// Written in the EVENT's zone with the zone named — see utils/datetime.js.
+function formatDate(iso, lang, timeZone) {
+  return formatInZone(iso, lang, timeZone, { weekday: true, withZone: true })
 }
 
 export default function EventDetailPage({ lang = 'en' }) {
@@ -73,6 +79,7 @@ export default function EventDetailPage({ lang = 'en' }) {
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState(null)
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [buying, setBuying] = useState(false)
 
   const showToast = useCallback((msg, type = 'success') => {
     setToast({ msg, type })
@@ -103,8 +110,15 @@ export default function EventDetailPage({ lang = 'en' }) {
   }, [authLoading, id])
 
   const handleAttend = async () => {
-    // No more one-time guest tickets — attending always means becoming a
-    // member first, so send unauthenticated visitors to registration.
+    // On an event that sells one-time tickets, anyone who can't spend a
+    // package credit buys instead — inline, with no account. Sending them
+    // to the registration modal is the thing this is here to stop.
+    const sellsTickets = ev.access_mode === 'one_time' || ev.access_mode === 'both'
+    const canUseCredit = ev.access_mode !== 'one_time' && user?.membership_status === 'active'
+    if (sellsTickets && !canUseCredit && !ev.user_has_rsvp) {
+      setBuying(true)
+      return
+    }
     if (!user) {
       openRegister()
       return
@@ -143,6 +157,13 @@ export default function EventDetailPage({ lang = 'en' }) {
   }
 
   const buttonProps = () => {
+    const ticketOnly = ev.access_mode === 'one_time'
+    const sellsTickets = ticketOnly || ev.access_mode === 'both'
+    const canUseCredit = !ticketOnly && user?.membership_status === 'active'
+    if (sellsTickets && !canUseCredit && !ev.user_has_rsvp) {
+      if (ev.guest_tickets_full) return { label: t.full, style: styles.btnDisabled, disabled: true }
+      return { label: t.buyTicket, style: styles.btnPrimary }
+    }
     if (!user) return { label: t.attend, style: styles.btnPrimary }
     if (user.membership_status !== 'active') return { label: t.attend, style: styles.btnPrimary }
     if (ev.user_has_rsvp) return { label: t.attending, style: styles.btnAttending }
@@ -176,6 +197,7 @@ export default function EventDetailPage({ lang = 'en' }) {
   const title = lang === 'hy' && ev.title_hy ? ev.title_hy : ev.title
   const desc  = lang === 'hy' && ev.description_hy ? ev.description_hy : ev.description
   const isPast = new Date(ev.event_date) < new Date()
+  const sellsTickets = ev.access_mode === 'one_time' || ev.access_mode === 'both'
   const mapEmbed = yandexEmbedUrl(ev.map_url)
 
   return (
@@ -197,7 +219,7 @@ export default function EventDetailPage({ lang = 'en' }) {
 
         <div style={styles.card}>
           {ev.cover_url && (
-            <img src={cldOptimize(ev.cover_url, { width: 1200 })} alt={title} style={styles.coverImg} />
+            <img src={cldOptimize(ev.cover_url, { width: 1200 })} alt={title} className="event-cover" />
           )}
 
           <div style={styles.cardBody}>
@@ -213,7 +235,7 @@ export default function EventDetailPage({ lang = 'en' }) {
                     </a>
                   )}
                   <span style={{ color: '#ddd' }}>·</span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><CalendarDays size={14} /> {formatDate(ev.event_date, lang)}</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><CalendarDays size={14} /> {formatDate(ev.event_date, lang, ev.timezone)}</span>
                 </div>
               </div>
               {!isPast && (
@@ -239,9 +261,16 @@ export default function EventDetailPage({ lang = 'en' }) {
                   {busy ? '…' : bp.label}
                 </button>
 
-                {!user && <span style={styles.hint}>{t.memberOnly}</span>}
+                {!user && (
+                  <span style={styles.hint}>
+                    {sellsTickets ? t.ticketOnly : t.memberOnly}
+                  </span>
+                )}
 
-                {user && user.membership_status !== 'active' && (
+                {/* The "buy a package" nudge belongs only where a package is
+                    actually the way in. On a one-time event it would be
+                    selling a membership nobody needs. */}
+                {user && user.membership_status !== 'active' && ev.access_mode === 'subscription' && (
                   <div style={styles.upgradeBanner}>
                     <div>
                       <strong style={{ fontSize: 15 }}>{t.upgradeTitle}</strong>
@@ -253,6 +282,10 @@ export default function EventDetailPage({ lang = 'en' }) {
                   </div>
                 )}
               </div>
+            )}
+
+            {buying && !isPast && (
+              <GuestTicketCheckout event={ev} lang={lang} onCancel={() => setBuying(false)} />
             )}
 
             {mapEmbed && (
@@ -295,7 +328,8 @@ const styles = {
   container: { maxWidth: 760, margin: '0 auto', padding: '24px 24px 64px' },
   backLink: { display: 'inline-flex', alignItems: 'center', gap: 6, color: '#786050', fontSize: 14, textDecoration: 'none', marginBottom: 16 },
   card: { background: '#fff', borderRadius: 16, boxShadow: '0 2px 12px rgba(126,52,52,.07)', border: '1px solid #f5ecee', overflow: 'hidden' },
-  coverImg: { width: '100%', height: 340, objectFit: 'cover', display: 'block' },
+  // cover image uses the shared .event-cover class so the crop matches the
+  // events list exactly — see --event-cover-aspect in App.css
   cardBody: { padding: '32px 36px 36px' },
   cardTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20, flexWrap: 'wrap', marginBottom: 20 },
   title: { margin: '0 0 10px', fontSize: 30, color: '#2c1a1a', fontFamily: "'Cormorant Garamond', 'Noto Sans Armenian', Georgia, serif", fontWeight: 600, lineHeight: 1.2 },

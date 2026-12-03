@@ -38,6 +38,8 @@ import ContactPage from './pages/ContactPage'
 import TermsPage from './pages/TermsPage'
 import GiftPage from './pages/GiftPage'
 import GiftClaimPage from './pages/GiftClaimPage'
+import BlogPage from './pages/BlogPage'
+import BlogPostPage from './pages/BlogPostPage'
 import NotFoundPage from './pages/NotFoundPage'
 
 const SITE_URL = 'https://www.hasmiksclub.am'
@@ -265,6 +267,8 @@ function AppRoutes() {
       <Route path="/contact" element={<ContactPage lang={lang} setLang={setLang} />} />
       <Route path="/terms" element={<TermsPage lang={lang} setLang={setLang} />} />
       <Route path="/p/:slug" element={<CustomPage lang={lang} setLang={setLang} />} />
+      <Route path="/blog" element={<BlogPage lang={lang} setLang={setLang} />} />
+      <Route path="/blog/:slug" element={<BlogPostPage lang={lang} setLang={setLang} />} />
       <Route path="/gift" element={<GiftPage lang={lang} />} />
       <Route path="/gift/claim/:token" element={<GiftClaimPage lang={lang} />} />
       <Route path="*" element={<NotFoundPage lang={lang} />} />

@@ -7,6 +7,7 @@ import { useAuthModal } from '../context/AuthModalContext'
 import { getPublicEvents, getEvents, rsvp, cancelRsvp } from '../api/events'
 import { cldOptimize } from '../utils/cloudinary'
 import { stripHtml } from '../utils/sanitizeHtml'
+import { formatInZone } from '../utils/datetime'
 import { getMe } from '../api/members'
 import GlobalHeader from '../components/GlobalHeader'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -42,6 +43,8 @@ const copy = {
     error:        'Something went wrong — please try again.',
     readMore:     'Read more →',
     viewOnMap:    'View on map',
+    buyTicket:    'Buy a ticket',
+    ticketOnly:   'One-time ticket only — no membership needed.',
   },
   hy: {
     pageTitle:    "Առաջիկա հանդիպումներ — Hasmik's Club",
@@ -66,6 +69,8 @@ const copy = {
     error:        'Ինչ-որ բան սխալ գնաց — խնդրում ենք կրկին փորձել:',
     readMore:     'Ավելին →',
     viewOnMap:    'Դիտել քարտեզի վրա',
+    buyTicket:    'Գնել տոմս',
+    ticketOnly:   'Միայն միանվագ տոմս՝ անդամակցություն պետք չէ:',
   },
 }
 
@@ -75,11 +80,11 @@ function truncate(text, max = 160) {
 }
 
 /* ─── helpers ───────────────────────────────────────────────────────────── */
-function formatDate(iso, lang) {
-  return new Date(iso).toLocaleDateString(
-    lang === 'hy' ? 'hy-AM' : 'en-GB',
-    { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' },
-  )
+// Event times are written in the EVENT's zone, not the reader's — see
+// utils/datetime.js. The zone is named on the card because a member abroad
+// would otherwise have to guess whether 18:30 is hers or Yerevan's.
+function formatDate(iso, lang, timeZone) {
+  return formatInZone(iso, lang, timeZone, { weekday: true, withZone: true })
 }
 
 function SeatsBadge({ ev, t }) {
@@ -143,8 +148,18 @@ export default function EventsPage({ lang = 'en' }) {
 
   /* RSVP / cancel */
   const handleAttend = async (ev) => {
-    // Not logged in → send to registration (no more one-time guest tickets,
-    // attending now always means becoming a member first)
+    // An event that sells one-time tickets has its own checkout on the
+    // detail page (name, email, code, pay — no account). Send anyone who
+    // can't RSVP with a credit there rather than to the registration modal:
+    // for a one-time event, asking someone to make an account is exactly
+    // the wrong thing.
+    const canBuyTicket = ev.access_mode === 'one_time' || ev.access_mode === 'both'
+    const canUseCredit = ev.access_mode !== 'one_time'
+    if (canBuyTicket && (!user || user.membership_status !== 'active' || !canUseCredit)) {
+      navigate(`/events/${ev.id}`)
+      return
+    }
+    // Not logged in on a members-only event → registration.
     if (!user) {
       openRegister()
       return
@@ -188,6 +203,12 @@ export default function EventsPage({ lang = 'en' }) {
 
   /* button label + style per state */
   const buttonProps = (ev) => {
+    const ticketOnly = ev.access_mode === 'one_time'
+    const sellsTickets = ticketOnly || ev.access_mode === 'both'
+    const noCredit = !user || user.membership_status !== 'active'
+    if (sellsTickets && (ticketOnly || noCredit) && !ev.user_has_rsvp) {
+      return { label: t.buyTicket, style: styles.btnPrimary }
+    }
     if (!user) return { label: t.attend, style: styles.btnPrimary }
     if (user.membership_status !== 'active') return { label: t.attend, style: styles.btnPrimary }
     if (ev.user_has_rsvp) return { label: t.attending, style: styles.btnAttending }
@@ -253,7 +274,7 @@ export default function EventsPage({ lang = 'en' }) {
                     alt={title}
                     className="event-row-img-el"
                   />
-                  <DateTile iso={ev.event_date} lang={lang} />
+                  <DateTile iso={ev.event_date} lang={lang} timeZone={ev.timezone} />
                 </div>
               )}
 
@@ -272,7 +293,7 @@ export default function EventsPage({ lang = 'en' }) {
                     </a>
                   )}
                   <span style={{ color: '#ddd' }}>·</span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><CalendarDays size={13} /> {formatDate(ev.event_date, lang)}</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><CalendarDays size={13} /> {formatDate(ev.event_date, lang, ev.timezone)}</span>
                 </div>
                 {desc && <p style={styles.desc}>{desc}</p>}
                 <Link to={`/events/${ev.id}`} style={styles.readMore} onClick={e => e.stopPropagation()}>{t.readMore}</Link>
@@ -287,7 +308,11 @@ export default function EventsPage({ lang = 'en' }) {
                     {busy[ev.id] ? '…' : bp.label}
                   </button>
 
-                  {!user && <span style={styles.hint}>{t.memberOnly}</span>}
+                  {!user && (
+                    <span style={styles.hint}>
+                      {ev.access_mode === 'one_time' ? t.ticketOnly : t.memberOnly}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -362,7 +387,9 @@ const styles = {
     margin: 0,
   },
   container: {
-    maxWidth: 980,
+    // Same column as EventDetailPage (760) so a card's cover is the exact
+    // size it is on the event page — see .event-row in App.css.
+    maxWidth: 760,
     margin: '0 auto',
     padding: '24px 24px 64px',
   },

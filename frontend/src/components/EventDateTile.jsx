@@ -2,10 +2,12 @@
 // day number large underneath — pinned over an event cover image's corner.
 // Shared by EventsPage.jsx and the dashboard's home event list so both
 // render events identically.
+import { zonedDateParts, DEFAULT_TZ } from '../utils/datetime'
 
 // Intl has no short-month data for hy-AM in most JS engines (silently falls
 // back to English), so Armenian abbreviations are spelled out by hand here.
 const MONTHS_HY = ['ՀՆՎ', 'ՓԵՏ', 'ՄԱՐ', 'ԱՊՐ', 'ՄԱՅ', 'ՀՈՒՆ', 'ՀՈՒԼ', 'ՕԳՍ', 'ՍԵՊ', 'ՀՈԿ', 'ՆՈՅ', 'ԴԵԿ']
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 const styles = {
   dateTile: {
@@ -39,10 +41,13 @@ const styles = {
   },
 }
 
-export default function DateTile({ iso, lang }) {
-  const d = new Date(iso)
-  const top = lang === 'hy' ? MONTHS_HY[d.getMonth()] : d.toLocaleDateString('en-GB', { month: 'short' })
-  const day = d.toLocaleDateString('en-GB', { day: 'numeric' })
+// `timeZone` is the event's own zone — an event at 00:30 in Yerevan has to
+// show its Yerevan date, not yesterday's, to someone reading from London.
+export default function DateTile({ iso, lang, timeZone = DEFAULT_TZ }) {
+  const parts = zonedDateParts(iso, timeZone)
+  if (!parts) return null
+  const top = lang === 'hy' ? MONTHS_HY[parts.month - 1] : MONTHS_EN[parts.month - 1]
+  const day = String(parts.day)
   return (
     <div style={styles.dateTile}>
       <div style={styles.dateTileTop}>{top}</div>

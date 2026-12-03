@@ -25,6 +25,8 @@ from app.models.notification import Notification
 from app.models.rsvp import RSVP
 from app.models.user import User
 from app.schemas.content import ContentCreate, ContentOut
+from zoneinfo import ZoneInfo
+
 from app.schemas.event import EventCreate, EventOut, GuestTicketOut
 from app.schemas.gift import GiftCardOut
 from app.schemas.user import UserOut, AdminUserUpdate
@@ -60,6 +62,7 @@ def _event_out(event: Event) -> EventOut:
         cover_url=event.cover_url,
         ticket_price=event.ticket_price, max_guest_tickets=event.max_guest_tickets,
         guest_seats_taken=guest_seats_taken,
+        timezone=event.timezone, access_mode=event.access_mode,
     )
 
 
@@ -677,10 +680,40 @@ def resend_gift_card(
     return {"sent": True}
 
 
+ACCESS_MODES = ("subscription", "one_time", "both")
+
+
+def _validate_event_settings(data: dict, existing: Event | None = None) -> None:
+    """Guard the two fields that can put an event into a state the public
+    pages can't honour: an unknown timezone, or a mode that sells tickets
+    without a price to sell them at."""
+    tz = data.get("timezone")
+    if tz is not None:
+        try:
+            ZoneInfo(tz)
+        except Exception:
+            raise HTTPException(status_code=422, detail=f"Unknown timezone: {tz}")
+
+    mode = data.get("access_mode", existing.access_mode if existing else None)
+    if mode is not None and mode not in ACCESS_MODES:
+        raise HTTPException(status_code=422, detail=f"access_mode must be one of {list(ACCESS_MODES)}")
+
+    if mode in ("one_time", "both"):
+        # The price may be arriving in this same request or already be on the
+        # row, so check the merged view rather than the payload alone.
+        price = data.get("ticket_price", existing.ticket_price if existing else None)
+        if price is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Set a one-time ticket price before allowing one-time tickets on this event.",
+            )
+
+
 @router.post("/events", response_model=EventOut, status_code=status.HTTP_201_CREATED)
 def create_event(payload: EventCreate, db: Session = Depends(get_db), admin: User = Depends(require_permission('manage_events'))):
     data = payload.model_dump()
     data["map_url"] = resolve_map_url(data.get("map_url"))
+    _validate_event_settings(data)
     event = Event(**data)
     db.add(event)
     audit_log(db, f"create_event: {payload.title}", admin_id=admin.id, entity_type="event")
@@ -697,6 +730,7 @@ def update_event(event_id: int, payload: EventCreate, db: Session = Depends(get_
     data = payload.model_dump(exclude_unset=True)
     if "map_url" in data:
         data["map_url"] = resolve_map_url(data["map_url"])
+    _validate_event_settings(data, existing=event)
     for field, value in data.items():
         setattr(event, field, value)
     audit_log(db, f"update_event: {event.title}", admin_id=admin.id, entity_type="event", entity_id=event_id)
@@ -704,6 +738,27 @@ def update_event(event_id: int, payload: EventCreate, db: Session = Depends(get_
     db.refresh(event)
     return _event_out(event)
 
+
+
+@router.patch("/events/{event_id}/access-mode", response_model=EventOut)
+def set_event_access_mode(
+    event_id: int,
+    body: dict,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_permission('manage_events')),
+):
+    """Flip who can take a seat, without reopening the whole event form —
+    this is what the switcher on each row in Admin -> Events calls."""
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    _validate_event_settings({"access_mode": body.get("access_mode")}, existing=event)
+    event.access_mode = body["access_mode"]
+    audit_log(db, f"event_access_mode: {event.title} -> {event.access_mode}",
+              admin_id=admin.id, entity_type="event", entity_id=event_id)
+    db.commit()
+    db.refresh(event)
+    return _event_out(event)
 
 @router.delete("/events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_event(event_id: int, db: Session = Depends(get_db), admin: User = Depends(require_permission('manage_events'))):

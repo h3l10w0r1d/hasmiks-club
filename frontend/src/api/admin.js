@@ -22,6 +22,9 @@ export const adminGetEvents           = (q)          => client.get('/admin/event
 export const adminGetEventAttendees   = (id)         => client.get(`/admin/events/${id}/attendees`).then(r => r.data)
 export const adminCreateEvent         = (data)       => client.post('/admin/events', data).then(r => r.data)
 export const adminUpdateEvent         = (id, data)   => client.patch(`/admin/events/${id}`, data).then(r => r.data)
+// Quick switch of who may take a seat (subscription | one_time | both)
+// without reopening the full event form.
+export const adminSetEventAccessMode  = (id, access_mode) => client.patch(`/admin/events/${id}/access-mode`, { access_mode }).then(r => r.data)
 export const adminDeleteEvent         = (id)         => client.delete(`/admin/events/${id}`)
 export const adminToggleCheckin       = (evId, uid)  => client.post(`/admin/events/${evId}/checkin/${uid}`).then(r => r.data)
 export const adminToggleGuestTicketCheckin = (evId, ticketId) => client.post(`/admin/events/${evId}/guest-tickets/${ticketId}/checkin`).then(r => r.data)

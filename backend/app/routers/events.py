@@ -21,6 +21,7 @@ from app.schemas.event import (
 from app.core.deps import get_current_user, get_current_active_member
 from app.core import ameriabank
 from app.core import email as mailer
+from app.core.eventtime import format_for_email
 from app.core import notify
 from app.core.config import settings
 from app.core.payment_log import log_guest_ticket_event
@@ -99,6 +100,8 @@ def _serialize_event(event: Event, user_id: int) -> EventOut:
         ticket_price=event.ticket_price,
         max_guest_tickets=event.max_guest_tickets,
         guest_seats_taken=guest_seats_taken,
+        timezone=event.timezone,
+        access_mode=event.access_mode,
     )
 
 
@@ -129,6 +132,8 @@ def _serialize_public(event: Event) -> PublicEventOut:
         ticket_price=event.ticket_price,
         guest_tickets_available=guest_tickets_available,
         guest_tickets_full=guest_tickets_full,
+        timezone=event.timezone,
+        access_mode=event.access_mode,
     )
 
 
@@ -175,6 +180,13 @@ def rsvp(event_id: int, db: Session = Depends(get_db), current_user: User = Depe
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
+    if event.access_mode == "one_time":
+        # Enforced here and not merely hidden in the UI — the endpoint is
+        # reachable by anyone with a member token and an event id.
+        raise HTTPException(
+            status_code=400,
+            detail="This event is one-time tickets only — it can't be booked with a package credit.",
+        )
     if len(event.rsvps) >= event.max_seats:
         raise HTTPException(status_code=409, detail="Event is fully booked")
     existing = db.query(RSVP).filter(RSVP.user_id == current_user.id, RSVP.event_id == event_id).first()
@@ -193,7 +205,7 @@ def rsvp(event_id: int, db: Session = Depends(get_db), current_user: User = Depe
     db.refresh(rsvp_obj)
     mailer.send_rsvp_confirmation(
         current_user.email, current_user.full_name, event.title,
-        event.event_date.strftime("%B %d, %Y at %H:%M"), event.location,
+        format_for_email(event), event.location,
     )
     mailer.track_event_async(current_user.email, "event_rsvp", {"event_title": event.title, "event_date": event.event_date.isoformat()})
     mailer.sync_member_to_brevo(db, current_user)
@@ -248,7 +260,7 @@ def cancel_rsvp(event_id: int, db: Session = Depends(get_db), current_user: User
             if promoted_user:
                 mailer.send_waitlist_promoted(
                     promoted_user.email, promoted_user.full_name, event.title,
-                    event.event_date.strftime("%B %d, %Y at %H:%M"), event.location,
+                    format_for_email(event), event.location,
                 )
                 mailer.track_event_async(promoted_user.email, "event_waitlist_promoted", {"event_title": event.title})
                 mailer.sync_member_to_brevo(db, promoted_user)
@@ -356,7 +368,7 @@ def _validate_event_ticket_available(db: Session, event_id: int) -> Event:
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
-    if event.ticket_price is None:
+    if event.access_mode == "subscription" or event.ticket_price is None:
         raise HTTPException(status_code=400, detail="This event doesn't offer one-time tickets — membership required")
     if event.event_date < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="This event has already happened")
@@ -658,7 +670,7 @@ async def guest_checkout_callback(request: Request, db: Session = Depends(get_db
                     if event:
                         mailer.send_guest_ticket_confirmation(
                             ticket.email, ticket.full_name, event.title,
-                            event.event_date.strftime("%B %d, %Y at %H:%M"), event.location,
+                            format_for_email(event), event.location,
                             checkin_payload=f"HC-GT:{ticket.id}:{ticket.checkin_token}",
                         )
                     mailer.track_event_async(ticket.email, "guest_ticket_purchased", {

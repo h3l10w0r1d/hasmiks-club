@@ -9,7 +9,7 @@ import {
   SendHorizonal, StickyNote, Filter, UserCheck,
   Inbox, GalleryHorizontal, Settings2, Trophy, Link2, Plus, Trash2, ExternalLink,
   Shield, MapPin, Pencil, Unlock, CreditCard, RotateCcw, Ban, ScrollText, Crop,
-  Ticket, QrCode, BadgeCheck, Menu, X, Gift, Eye, PanelsTopLeft, Flag,
+  Ticket, QrCode, BadgeCheck, Menu, X, Gift, Eye, PanelsTopLeft, Flag, Newspaper,
 } from 'lucide-react'
 
 import { Button }       from '../components/ui/button'
@@ -31,7 +31,9 @@ import GalleryManager from '../components/GalleryManager'
 import CropModal from '../components/CropModal'
 import RichTextEditor from '../components/ui/RichTextEditor'
 import PromoCodesCard from '../components/admin/PromoCodesCard'
+import BlogPostsCard from '../components/admin/BlogPostsCard'
 import { stripHtml } from '../utils/sanitizeHtml'
+import { EVENT_TIMEZONES, DEFAULT_TZ, wallClockToIso, isoToWallClock, formatInZone, zoneLabel } from '../utils/datetime'
 import {
   initials, fmtDate, fmtDateTime, KpiCard, SectionHeader, Field, TableSkeleton, MemberAvatar,
 } from '../components/ui/AdminShared'
@@ -41,7 +43,7 @@ import {
   adminGetApplications, adminApproveApplication, adminDeclineApplication,
   adminGetReferrals,
   adminGetEvents, adminGetEventAttendees, adminCreateEvent, adminUpdateEvent, adminDeleteEvent,
-  adminToggleCheckin, adminToggleGuestTicketCheckin,
+  adminToggleCheckin, adminToggleGuestTicketCheckin, adminSetEventAccessMode,
   adminGetContent, adminCreateContent, adminUpdateContent, adminDeleteContent,
   adminUnlockContent, adminUnlockContentForAll,
   adminUploadImage,
@@ -61,7 +63,7 @@ import {
 const ALL_PERMISSIONS = [
   'manage_members', 'manage_events', 'manage_content', 'manage_gallery',
   'manage_applications', 'manage_settings', 'broadcast', 'view_analytics',
-  'view_audit', 'manage_roles', 'manage_payments',
+  'view_audit', 'manage_roles', 'manage_payments', 'manage_blog',
 ]
 
 const ROLE_PERMISSIONS = {
@@ -82,6 +84,7 @@ const PERMISSION_LABELS = {
   view_audit:          'View Audit Log',
   manage_roles:        'Manage Roles & Permissions',
   manage_payments:     'Manage Payments',
+  manage_blog:         'Manage Blog',
 }
 
 function getUserPermissions(user) {
@@ -104,6 +107,7 @@ const TABS = [
   { key: 'events',       icon: CalendarDays,      label: 'Events'       },
   { key: 'site_editor',  icon: PanelsTopLeft,     label: 'Site Editor'  },
   { key: 'content',      icon: BookOpen,          label: 'Content'      },
+  { key: 'blog',         icon: Newspaper,         label: 'Blog'         },
   { key: 'gallery',      icon: GalleryHorizontal, label: 'Gallery'      },
   { key: 'moderation',   icon: Flag,              label: 'Moderation'   },
   { key: 'analytics',    icon: BarChart3,         label: 'Analytics'    },
@@ -118,7 +122,7 @@ const TABS = [
 const TAB_GROUPS = [
   { label: 'OVERVIEW', keys: ['today'] },
   { label: 'PEOPLE',   keys: ['members', 'applications', 'roles'] },
-  { label: 'CONTENT',  keys: ['events', 'site_editor', 'content', 'gallery', 'moderation'] },
+  { label: 'CONTENT',  keys: ['events', 'site_editor', 'content', 'blog', 'gallery', 'moderation'] },
   { label: 'INSIGHTS', keys: ['analytics', 'payments', 'one_timers', 'gift_cards'] },
   { label: 'OUTREACH', keys: ['broadcast'] },
   { label: 'CONFIG',   keys: ['audit', 'settings'] },
@@ -131,6 +135,7 @@ const TAB_PERMISSION_MAP = {
   events:       'manage_events',
   site_editor:  'manage_settings',
   content:      'manage_content',
+  blog:         'manage_blog',
   gallery:      'manage_gallery',
   moderation:   'manage_content',
   analytics:    'view_analytics',
@@ -158,7 +163,41 @@ const DEFAULT_SETTINGS = {
   membership_plan1_price: '', membership_plan2_price: '',
 }
 
-const EMPTY_EVENT   = { title: '', title_hy: '', description: '', description_hy: '', location: '', map_url: '', event_date: '', max_seats: 20, cover_url: '', ticket_price: '', max_guest_tickets: '' }
+const EMPTY_EVENT   = { title: '', title_hy: '', description: '', description_hy: '', location: '', map_url: '', event_date: '', max_seats: 20, cover_url: '', ticket_price: '', max_guest_tickets: '', timezone: DEFAULT_TZ, access_mode: 'subscription' }
+
+// Who may take a seat. Shown as a three-way switch in the event form and
+// again on every row in the list, because this is the setting most likely
+// to need changing after an event is already created.
+const ACCESS_MODES = [
+  { value: 'subscription', label: 'Members only',  hint: 'Package credit only — no tickets sold.' },
+  { value: 'both',         label: 'Both',          hint: 'Members use a credit; everyone else can buy a ticket.' },
+  { value: 'one_time',     label: 'Tickets only',  hint: 'One-time tickets only — credits can\'t be used.' },
+]
+
+function AccessModeSwitch({ value, onChange, disabled, size = 'sm' }) {
+  return (
+    <div className="inline-flex rounded-md border border-input overflow-hidden">
+      {ACCESS_MODES.map((m) => (
+        <button
+          key={m.value}
+          type="button"
+          disabled={disabled}
+          title={m.hint}
+          onClick={() => onChange(m.value)}
+          className={[
+            size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-sm',
+            'transition-colors disabled:opacity-50',
+            value === m.value
+              ? 'bg-primary text-primary-foreground font-semibold'
+              : 'bg-transparent text-muted-foreground hover:bg-muted',
+          ].join(' ')}
+        >
+          {m.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 const EMPTY_CONTENT = { type: 'recipe', title: '', title_hy: '', description: '', description_hy: '', file_url: '', cover_url: '' }
 
 // Inline image upload helper — shows file button next to URL field
@@ -207,8 +246,12 @@ function ImageUploadField({ label, value, onChange, onUpload }) {
   )
 }
 
+// Must equal --event-cover-aspect in App.css (16 / 10): the crop the admin
+// makes is the shape both event views display.
+const EVENT_COVER_ASPECT = 16 / 10
+
 // Cover image field with a crop step — file goes through CropModal before upload
-function CoverImageCropField({ label, value, onChange, onUpload }) {
+function CoverImageCropField({ label, value, onChange, onUpload, aspect = 16 / 9 }) {
   const ref = useRef(null)
   const [uploading, setUploading] = useState(false)
   const [pendingSrc, setPendingSrc] = useState(null)
@@ -242,7 +285,7 @@ function CoverImageCropField({ label, value, onChange, onUpload }) {
       {pendingSrc && (
         <CropModal
           imageSrc={pendingSrc}
-          aspect={16 / 9}
+          aspect={aspect}
           onCancel={() => setPendingSrc(null)}
           onConfirm={handleCropConfirm}
         />
@@ -308,6 +351,7 @@ export default function AdminPage() {
   const [notesDraft,    setNotesDraft]    = useState({})        // memberId -> string
   const [savingNotes,   setSavingNotes]   = useState({})
 
+  const [accessBusy,     setAccessBusy]     = useState({})
   const [eventForm,      setEventForm]      = useState(EMPTY_EVENT)
   const [editingEvent,   setEditingEvent]   = useState(null)
   const [showEventForm,  setShowEventForm]  = useState(false)
@@ -497,6 +541,12 @@ export default function AdminPage() {
         ticket_price: eventForm.ticket_price === '' ? null : Number(eventForm.ticket_price),
         max_guest_tickets: eventForm.max_guest_tickets === '' ? null : Number(eventForm.max_guest_tickets),
         map_url: eventForm.map_url.trim() === '' ? null : eventForm.map_url.trim(),
+        // The picker gives a bare wall clock with no zone. Read it as a time
+        // in the event's OWN zone and send a real instant — previously this
+        // naive string went straight to a timestamptz column, where Postgres
+        // read it as UTC, so "18:30" became 18:30 UTC rather than 18:30 in
+        // Yerevan.
+        event_date: wallClockToIso(eventForm.event_date, eventForm.timezone || DEFAULT_TZ),
       }
       if (editingEvent) {
         const updated = await adminUpdateEvent(editingEvent.id, payload)
@@ -509,13 +559,35 @@ export default function AdminPage() {
       setEventForm(EMPTY_EVENT); setEditingEvent(null); setShowEventForm(false)
     } catch { flash('Failed to save event', true) }
   }
+  // Quick switch from the list. The server rejects one_time/both without a
+  // ticket price, so surface that rather than silently leaving the old mode.
+  const changeAccessMode = async (ev, mode) => {
+    if (mode === (ev.access_mode || 'subscription')) return
+    setAccessBusy(b => ({ ...b, [ev.id]: true }))
+    try {
+      const updated = await adminSetEventAccessMode(ev.id, mode)
+      setEvents(es => es.map(x => x.id === ev.id ? updated : x))
+      flash(`"${ev.title}" — ${ACCESS_MODES.find(m => m.value === mode)?.label.toLowerCase()}`)
+    } catch (err) {
+      flash(err?.response?.data?.detail || 'Could not change this event', 'error')
+    } finally {
+      setAccessBusy(b => ({ ...b, [ev.id]: false }))
+    }
+  }
+
   const startEditEvent = (ev) => {
     setEditingEvent(ev)
     setShowEventForm(true)
     setEventForm({
       title: ev.title || '', title_hy: ev.title_hy || '', description: ev.description || '', description_hy: ev.description_hy || '',
-      location: ev.location || '', map_url: ev.map_url || '', event_date: ev.event_date ? ev.event_date.slice(0, 16) : '', max_seats: ev.max_seats, cover_url: ev.cover_url || '',
+      location: ev.location || '', map_url: ev.map_url || '',
+      // Show the time as it reads in the event's own zone. Slicing the ISO
+      // string (what this did before) showed the UTC clock, so editing an
+      // event silently moved it.
+      event_date: isoToWallClock(ev.event_date, ev.timezone || DEFAULT_TZ),
+      max_seats: ev.max_seats, cover_url: ev.cover_url || '',
       ticket_price: ev.ticket_price ?? '', max_guest_tickets: ev.max_guest_tickets ?? '',
+      timezone: ev.timezone || DEFAULT_TZ, access_mode: ev.access_mode || 'subscription',
     })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -1256,7 +1328,18 @@ export default function AdminPage() {
                       <Field label="Yandex Maps Link (optional)">
                         <Input type="url" value={eventForm.map_url} onChange={setEF('map_url')} placeholder="https://yandex.com/maps/…" />
                       </Field>
-                      <Field label="Date & Time"><DateTimePicker value={eventForm.event_date} onChange={v => setEventForm(f => ({ ...f, event_date: v }))} /></Field>
+                      <Field label="Date & Time">
+                        <DateTimePicker value={eventForm.event_date} onChange={v => setEventForm(f => ({ ...f, event_date: v }))} />
+                      </Field>
+                      <Field label="Timezone (the time above is local to this place)">
+                        <select
+                          className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+                          value={eventForm.timezone}
+                          onChange={setEF('timezone')}
+                        >
+                          {EVENT_TIMEZONES.map(tz => <option key={tz.value} value={tz.value}>{tz.label}</option>)}
+                        </select>
+                      </Field>
                       <Field label="Max Seats"><Input type="number" value={eventForm.max_seats} onChange={setEF('max_seats')} min={1} required /></Field>
                       <Field label="One-time Ticket Price (blank = members only)">
                         <Input type="number" step="1" min="0" value={eventForm.ticket_price} onChange={setEF('ticket_price')} placeholder="e.g. 5000" />
@@ -1265,6 +1348,34 @@ export default function AdminPage() {
                         <Input type="number" min="0" value={eventForm.max_guest_tickets} onChange={setEF('max_guest_tickets')} placeholder="e.g. 10" />
                       </Field>
                     </div>
+
+                    <Field label="Who can take a seat">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <AccessModeSwitch
+                          size="md"
+                          value={eventForm.access_mode}
+                          onChange={v => setEventForm(f => ({ ...f, access_mode: v }))}
+                        />
+                        <span className="text-xs text-muted-foreground">
+                          {ACCESS_MODES.find(m => m.value === eventForm.access_mode)?.hint}
+                        </span>
+                      </div>
+                      {eventForm.access_mode !== 'subscription' && eventForm.ticket_price === '' && (
+                        <p className="mt-1.5 text-xs text-destructive">
+                          Set a one-time ticket price above — tickets can't be sold without one.
+                        </p>
+                      )}
+                    </Field>
+
+                    {/* What was actually picked, spelled out. The form takes a
+                        bare clock time, so this is the only place an admin can
+                        confirm the instant they are really saving. */}
+                    {eventForm.event_date && (
+                      <p className="text-xs text-muted-foreground">
+                        Saves as <strong>{formatInZone(wallClockToIso(eventForm.event_date, eventForm.timezone), 'en', eventForm.timezone, { weekday: true })}</strong>
+                        {' '}in {zoneLabel(eventForm.timezone)} — shown in that zone to everyone, wherever they are reading from.
+                      </p>
+                    )}
                     <Field label="Description (EN)">
                       <RichTextEditor
                         key={`ev-desc-en-${editingEvent?.id ?? 'new'}`}
@@ -1281,17 +1392,23 @@ export default function AdminPage() {
                         onUploadImage={adminUploadImage}
                       />
                     </Field>
-                    <ImageUploadField
-                      label="Cover Image (shown on the events page)"
+                    {/* Cropped to EVENT_COVER_ASPECT — the exact shape the events
+                        list and the event page both render (--event-cover-aspect
+                        in App.css), so what the admin frames here is what every
+                        visitor sees, on both views, with nothing trimmed again. */}
+                    <CoverImageCropField
+                      label="Cover Image (same shape on the events list and the event page)"
                       value={eventForm.cover_url}
                       onChange={v => setEventForm(f => ({ ...f, cover_url: v }))}
                       onUpload={adminUploadImage}
+                      aspect={EVENT_COVER_ASPECT}
                     />
                     {eventForm.cover_url && (
                       <img
                         src={eventForm.cover_url}
                         alt="Cover preview"
-                        style={{ width: '100%', maxHeight: 200, objectFit: 'cover', borderRadius: 8, border: '1px solid hsl(var(--border))' }}
+                        className="event-cover"
+                        style={{ maxWidth: 420, borderRadius: 8, border: '1px solid hsl(var(--border))' }}
                       />
                     )}
                     <div className="flex gap-2">
@@ -1335,10 +1452,23 @@ export default function AdminPage() {
                           <p className="text-xs text-muted-foreground flex items-center flex-wrap gap-x-1.5">
                             <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {ev.location}</span>
                             <span>·</span>
-                            <span className="flex items-center gap-1"><CalendarDays className="h-3 w-3" /> {fmtDateTime(ev.event_date)}</span>
+                            <span className="flex items-center gap-1">
+                              <CalendarDays className="h-3 w-3" />
+                              {formatInZone(ev.event_date, 'en', ev.timezone, { weekday: true, withZone: true })}
+                            </span>
                             <span>·</span>
                             <span className="flex items-center gap-1"><Users className="h-3 w-3" /> {ev.seats_taken ?? 0}/{ev.max_seats}</span>
                           </p>
+                          <div className="mt-2 flex items-center gap-2 flex-wrap">
+                            <AccessModeSwitch
+                              value={ev.access_mode || 'subscription'}
+                              disabled={!!accessBusy[ev.id]}
+                              onChange={(mode) => changeAccessMode(ev, mode)}
+                            />
+                            {ev.ticket_price != null && (
+                              <span className="text-xs text-muted-foreground">֏{Number(ev.ticket_price).toLocaleString()} / ticket</span>
+                            )}
+                          </div>
                         </div>
                         <div className="flex gap-2 flex-shrink-0">
                           <Button variant="outline" size="sm" onClick={() => toggleAttendees(ev.id)}>
@@ -1823,6 +1953,8 @@ export default function AdminPage() {
 
           {/* ══ SITE EDITOR ══ */}
           {tab === 'site_editor' && <SiteEditor flash={flash} />}
+
+          {tab === 'blog' && <BlogPostsCard flash={flash} />}
 
           {/* ══ SETTINGS ══ */}
           {tab === 'settings' && (

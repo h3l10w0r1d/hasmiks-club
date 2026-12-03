@@ -55,7 +55,15 @@ const DIST = join(__dirname, '..', 'dist')
 const SITE_URL = 'https://www.hasmiksclub.am'
 const API_URL = process.env.VITE_API_URL || 'https://hasmiks-club.onrender.com'
 
-const STATIC_ROUTES = ['/', '/events', '/about', '/contact', '/terms', '/gift', '/login', '/register']
+const STATIC_ROUTES = ['/', '/events', '/about', '/contact', '/terms', '/gift', '/blog', '/login', '/register']
+
+// How many of the newest posts get a real prerendered snapshot. The blog
+// publishes daily, so snapshotting every post would grow this build without
+// bound (and each snapshot costs a full headless page load) — the rest are
+// still listed in sitemap.xml and still render client-side, they just don't
+// ship pre-rendered HTML. Raise it if older posts need to be crawlable as
+// static files.
+const BLOG_PRERENDER_LIMIT = 30
 
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -121,6 +129,25 @@ async function fetchEventIds() {
   }
 }
 
+async function fetchBlogSlugs() {
+  // Every published post, for the sitemap — paginated because the API caps a
+  // page at 100 and this list only grows.
+  const slugs = []
+  try {
+    for (let offset = 0; ; offset += 100) {
+      const res = await fetch(`${API_URL}/blog/posts?limit=100&offset=${offset}`)
+      if (!res.ok) throw new Error(`${res.status}`)
+      const data = await res.json()
+      slugs.push(...data.posts.map((p) => p.slug))
+      if (slugs.length >= data.total || data.posts.length === 0) break
+    }
+  } catch (err) {
+    console.warn(`[prerender] Could not fetch blog posts from ${API_URL} (${err.message}) — skipping /blog/:slug snapshots this build.`)
+    return []
+  }
+  return slugs
+}
+
 function writeRouteHtml(route, html) {
   const outDir = route === '/' ? DIST : join(DIST, route.replace(/^\//, ''))
   mkdirSync(outDir, { recursive: true })
@@ -134,7 +161,12 @@ async function main() {
   }
 
   const eventIds = await fetchEventIds()
-  const routes = [...STATIC_ROUTES, ...eventIds.map((id) => `/events/${id}`)]
+  const blogSlugs = await fetchBlogSlugs()
+  const routes = [
+    ...STATIC_ROUTES,
+    ...eventIds.map((id) => `/events/${id}`),
+    ...blogSlugs.slice(0, BLOG_PRERENDER_LIMIT).map((slug) => `/blog/${slug}`),
+  ]
 
   const server = await startStaticServer()
   const port = server.address().port
@@ -214,13 +246,18 @@ async function main() {
   }
 
   const today = new Date().toISOString().slice(0, 10)
-  const urls = prerendered
+  // The sitemap lists every published post, not just the ones snapshotted
+  // above — a crawler can render the rest client-side, and leaving older
+  // posts out of the sitemap would be the one thing that actually hides
+  // them from search.
+  const sitemapRoutes = [...new Set([...prerendered, ...blogSlugs.map((slug) => `/blog/${slug}`)])]
+  const urls = sitemapRoutes
     .map((route) => `  <url>\n    <loc>${SITE_URL}${route === '/' ? '/' : route}</loc>\n    <lastmod>${today}</lastmod>\n  </url>`)
     .join('\n')
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
   writeFileSync(join(DIST, 'sitemap.xml'), sitemap)
 
-  console.log(`[prerender] Done — ${prerendered.length}/${routes.length} routes snapshotted, sitemap.xml written.`)
+  console.log(`[prerender] Done — ${prerendered.length}/${routes.length} routes snapshotted, ${sitemapRoutes.length} URLs in sitemap.xml.`)
 }
 
 main()

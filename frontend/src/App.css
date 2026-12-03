@@ -3,6 +3,12 @@
 
 :root{
   /* ── Brand palette — La Maison Hasmik ── */
+  /* One crop for every event cover. The list and the detail page used to
+     each pick their own (a 42%-wide column of variable height vs a fixed
+     340px band), so the same photo was framed two different ways depending
+     on which page you were on. Change it here and both follow. */
+  --event-cover-aspect: 16 / 10;
+
   --rose:    #7E3434;   /* pomegranate — deeper, richer */
   --rose-lt: #A85858;
   --rose-bg: #F5EAEA;
@@ -2453,15 +2459,32 @@ a.ci-row:hover .ci-value{color:var(--rose)}
 .faq-a { color: var(--taupe, #786050); line-height: 1.7; margin: 0; }
 
 /* Events list — image-left/content-right row layout */
-.event-row { display: flex; flex-direction: row; align-items: stretch; }
-.event-row-img { position: relative; flex: 0 0 42%; max-width: 440px; }
-.event-row-img-el { width: 100%; height: 100%; min-height: 260px; object-fit: cover; display: block; }
-.event-row-body { flex: 1; min-width: 0; padding: 32px 36px; display: flex; flex-direction: column; justify-content: center; }
+/* The shared cover frame — used by the event list AND the event detail page
+   so a cover is cropped identically in both. */
+.event-cover {
+  width: 100%;
+  aspect-ratio: var(--event-cover-aspect);
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+/* Event list card: photo across the top, text below — the same arrangement
+   as the event page, in a column of the same width (EventsPage container =
+   EventDetailPage container = 760px). That makes the cover the same shape
+   AND the same size in both views. A side-by-side layout can't do that: a
+   16:10 photo next to a long description either stretches out of shape or
+   leaves a gap under it. */
+.event-row { display: flex; flex-direction: column; }
+.event-row-img {
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--event-cover-aspect);
+}
+.event-row-img-el { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
+.event-row-body { min-width: 0; padding: 28px 32px 32px; display: flex; flex-direction: column; }
 @media (max-width: 720px) {
-  .event-row { flex-direction: column; }
-  .event-row-img { flex: none; max-width: 100%; }
-  .event-row-img-el { height: 220px; min-height: 0; }
-  .event-row-body { padding: 24px; }
+  .event-row-body { padding: 22px; }
 }
 
 /* ═══════════════════════════════════════
@@ -2610,4 +2633,91 @@ a.ci-row:hover .ci-value{color:var(--rose)}
   display:flex;align-items:center;justify-content:center;
   font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
   color:var(--deep);
+}
+
+/* ─── Blog / Journal ──────────────────────────────────────────────────────
+   The page components carry their own inline styles (same convention as
+   EventsPage); what lives here is only what inline styles can't express:
+   the responsive grid, hover states, and the typography of post bodies,
+   which arrive as raw HTML and so can only be styled by descendant rules. */
+.blog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 22px;
+}
+
+.blog-card {
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.blog-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 28px rgba(126, 52, 52, .10);
+  border-color: #e4cdd4;
+}
+
+.blog-chip {
+  border: 1px solid #EFE1C8;
+  background: #fff;
+  color: #786050;
+  border-radius: 999px;
+  padding: 7px 15px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.blog-chip:hover { border-color: #d9c3a6; }
+.blog-chip--on {
+  background: #7E3434;
+  border-color: #7E3434;
+  color: #fff;
+  font-weight: 600;
+}
+
+.blog-loadmore {
+  border: 1px solid #7E3434;
+  background: #fff;
+  color: #7E3434;
+  border-radius: 999px;
+  padding: 11px 30px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.blog-loadmore:hover:not(:disabled) { background: #7E3434; color: #fff; }
+.blog-loadmore:disabled { opacity: .55; cursor: default; }
+
+/* Post bodies — server-stored HTML, so every rule here has to be a
+   descendant selector rather than a class on the element itself. */
+.blog-body { color: #48301E; font-size: 16.5px; line-height: 1.85; }
+.blog-body p { margin: 0 0 20px; }
+.blog-body h2,
+.blog-body h3 {
+  font-family: 'Cormorant Garamond', 'Noto Sans Armenian', Georgia, serif;
+  color: #2c1a1a;
+  line-height: 1.3;
+  margin: 34px 0 12px;
+  font-weight: 600;
+}
+.blog-body h2 { font-size: 27px; }
+.blog-body h3 { font-size: 22px; }
+.blog-body ul,
+.blog-body ol { margin: 0 0 20px; padding-left: 22px; }
+.blog-body li { margin: 0 0 9px; }
+.blog-body strong { color: #2c1a1a; }
+.blog-body a { color: #7E3434; }
+.blog-body blockquote {
+  margin: 26px 0;
+  padding: 4px 0 4px 20px;
+  border-left: 3px solid #EFE1C8;
+  color: #5c4636;
+  font-style: italic;
+}
+.blog-body img { max-width: 100%; height: auto; border-radius: 12px; }
+
+@media (max-width: 640px) {
+  .blog-grid { grid-template-columns: 1fr; gap: 18px; }
+  .blog-body { font-size: 16px; }
 }

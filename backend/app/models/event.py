@@ -30,5 +30,22 @@ class Event(Base):
     # share the full max_seats pool with no reservation.
     max_guest_tickets = Column(Integer, nullable=True)
 
+    # IANA zone the event physically happens in. event_date is still a true
+    # UTC instant — this says which wall clock that instant should be WRITTEN
+    # as, so a gathering at 19:00 in Yerevan reads "19:00" to a member in
+    # Yerevan and to her daughter in Los Angeles alike. Without it the site
+    # rendered every event in the viewer's own zone, which is right for a
+    # webinar and wrong for a room you have to walk into.
+    timezone = Column(String(64), nullable=False, server_default="Asia/Yerevan")
+
+    # Who may take a seat:
+    #   subscription — members only, spending a package credit (the default,
+    #                  and what every event did before this column existed)
+    #   one_time     — non-members only, buying a single ticket; no account
+    #   both         — either route
+    # Enforced server-side in the RSVP and guest-ticket endpoints, not just
+    # hidden in the UI. one_time/both require ticket_price to be set.
+    access_mode = Column(String(16), nullable=False, server_default="subscription")
+
     rsvps = relationship("RSVP", back_populates="event", cascade="all, delete-orphan")
     guest_tickets = relationship("GuestTicket", back_populates="event", cascade="all, delete-orphan")

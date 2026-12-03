@@ -34,6 +34,11 @@ uvicorn app.main:app --reload
 
 API docs available at: http://localhost:8000/docs
 
+## Docs
+
+- [Blog & scheduling](docs/blog.md) — how posts publish themselves, bulk-seeding a run of posts, and the SEO wiring.
+- [Ameriabank vPOS integration](docs/ameriabank-vpos.md) — payment architecture, the bugs we hit and the rules that prevent them, and how to verify a change to a payment path.
+
 ## Endpoints
 
 | Method | Path | Description |
