@@ -17,7 +17,10 @@ from app.models.guest_ticket import GuestTicket
 from app.schemas.event import (
     EventCreate, EventOut, RSVPOut, PublicEventOut,
     GuestCheckoutIn, GuestVerifyIn, GuestCheckoutStartOut, GuestTicketOut, MemberGuestTicketIn,
+    TicketPromoPreviewIn, TicketPromoPreviewOut,
 )
+from app.core import promo as promo_core
+from app.models.promo_code import PromoCode, PromoRedemption
 from app.core.deps import get_current_user, get_current_active_member
 from app.core import ameriabank
 from app.core import email as mailer
@@ -417,6 +420,124 @@ def _reject_duplicate_paid_ticket(db: Session, event_id: int, email: str, full_n
         )
 
 
+# ── promo codes on one-time tickets ─────────────────────────────────────────
+# Same model as gift purchases (routers/gift.py): the price is fixed on the
+# ticket row when the code is entered, re-validated at checkout, and a use is
+# only burned once the ticket is actually paid (or issued free).
+
+def _price_ticket(db: Session, event: Event, code: str | None, *, email: str | None = None,
+                  user_id: int | None = None, lang: str | None = "en") -> tuple[PromoCode | None, Decimal, Decimal]:
+    """(promo or None, amount to charge, discount). Raises a 400 with a
+    message fit to show the buyer when the code can't be used."""
+    price = Decimal(str(event.ticket_price))
+    if not code or not code.strip():
+        return None, price, Decimal("0")
+    try:
+        promo, original, final, _bonus = promo_core.evaluate(db, code, amount=price, email=email, user_id=user_id)
+    except promo_core.PromoError as exc:
+        raise HTTPException(status_code=400, detail=exc.message(lang))
+    if final >= original:
+        # A bonus-credits-only code has nothing to give a ticket buyer —
+        # accepting it would quietly "apply" a code that changes nothing.
+        raise HTTPException(status_code=400, detail=promo_core.PromoError(
+            "This promo code doesn't apply to event tickets.",
+            "Այս պրոմո կոդը չի գործում միջոցառման տոմսերի համար:",
+        ).message(lang))
+    return promo, final, original - final
+
+
+def _apply_promo_to_ticket(db: Session, ticket: GuestTicket, event: Event, code: str | None, *,
+                           user_id: int | None = None, lang: str | None = "en") -> None:
+    promo, amount, discount = _price_ticket(db, event, code, email=ticket.email, user_id=user_id, lang=lang)
+    ticket.amount = amount
+    ticket.discount_amount = discount
+    ticket.promo_code_id = promo.id if promo else None
+    ticket.promo_code = promo.code if promo else None
+
+
+def _recheck_ticket_promo(db: Session, ticket: GuestTicket, event: Event, *,
+                          user_id: int | None = None, lang: str | None = "en") -> None:
+    """At checkout: the code may have run out or expired since /start, or the
+    admin may have edited it. Re-price from scratch rather than trusting the
+    amount stored minutes ago."""
+    if ticket.promo_code:
+        _apply_promo_to_ticket(db, ticket, event, ticket.promo_code, user_id=user_id, lang=lang)
+        db.commit()
+
+
+def _finalize_ticket_promo(db: Session, ticket: GuestTicket) -> None:
+    """Burn the promo use for a ticket that just became paid. Idempotent: the
+    bank callback can legitimately fire more than once for one order."""
+    if not ticket.promo_code_id:
+        return
+    if db.query(PromoRedemption).filter(PromoRedemption.guest_ticket_id == ticket.id).first():
+        return
+    promo = db.query(PromoCode).filter(PromoCode.id == ticket.promo_code_id).first()
+    if promo:
+        promo_core.record_redemption(
+            db, promo, email=ticket.email, guest_ticket_id=ticket.id,
+            discount_amount=Decimal(str(ticket.discount_amount or 0)),
+        )
+
+
+def _deliver_paid_ticket(db: Session, ticket: GuestTicket, event: Event | None) -> None:
+    """Everything that happens once a ticket counts as paid: the check-in QR,
+    the confirmation email, the promo use, analytics. Shared by the bank
+    callback and the free (100%-off) path so neither can drift."""
+    if not ticket.checkin_token:
+        ticket.checkin_token = secrets.token_urlsafe(24)
+        db.commit()
+    if event:
+        mailer.send_guest_ticket_confirmation(
+            ticket.email, ticket.full_name, event.title,
+            format_for_email(event), event.location,
+            checkin_payload=f"HC-GT:{ticket.id}:{ticket.checkin_token}",
+        )
+    _finalize_ticket_promo(db, ticket)
+    mailer.track_event_async(ticket.email, "guest_ticket_purchased", {
+        "event_title": event.title if event else None, "amount": float(ticket.amount),
+        "promo_code": ticket.promo_code,
+    })
+    parts = ticket.full_name.split(" ", 1)
+    mailer.sync_contact_async(ticket.email, {
+        "FIRSTNAME": parts[0], "LASTNAME": parts[1] if len(parts) > 1 else "",
+        "SIGNUP_METHOD": "guest_ticket",
+    })
+
+
+def _issue_free_ticket(db: Session, ticket: GuestTicket, event: Event) -> dict:
+    """A 100%-off code: nothing to charge, and Ameriabank can't take a zero
+    amount — so the ticket is issued directly. Marked with a paid status so
+    seat counts, the door scanner and the admin lists treat it exactly like a
+    paid ticket; payment_id stays NULL, which is what marks it as free."""
+    ticket.status = "deposited"
+    ticket.response_message = f"Free — promo code {ticket.promo_code}"
+    db.commit()
+    log_guest_ticket_event(db, ticket.id, "free_with_promo",
+                           request_payload={"promo_code": ticket.promo_code},
+                           response_payload={"amount": 0}, success=True)
+    _deliver_paid_ticket(db, ticket, event)
+    return {"url": f"{settings.AMERIABANK_GUEST_SUCCESS_URL}?ticket=success", "free": True}
+
+
+@router.post("/{event_id}/guest-ticket/promo/preview", response_model=TicketPromoPreviewOut)
+def preview_ticket_promo(event_id: int, body: TicketPromoPreviewIn, db: Session = Depends(get_db)):
+    """What a code makes this ticket cost, so the buyer sees the new total
+    before giving any details. Public (the buyer has no account) and purely
+    informational — /start prices the ticket again itself."""
+    event = _validate_event_ticket_available(db, event_id)
+    try:
+        promo, amount, discount = _price_ticket(
+            db, event, body.code, email=(body.email or "").strip().lower() or None, lang=body.lang_pref,
+        )
+    except HTTPException as exc:
+        return TicketPromoPreviewOut(valid=False, message=exc.detail)
+    return TicketPromoPreviewOut(
+        valid=True, code=promo.code if promo else None,
+        original_price=float(event.ticket_price), final_price=float(amount), discount_amount=float(discount),
+    )
+
+
 @router.post("/{event_id}/guest-ticket/start", response_model=GuestCheckoutStartOut, status_code=status.HTTP_201_CREATED)
 def guest_ticket_start(event_id: int, payload: GuestCheckoutIn, db: Session = Depends(get_db)):
     """Step 1 of 3: collect name+email+phone, email a 6-digit code. Nothing is
@@ -434,6 +555,8 @@ def guest_ticket_start(event_id: int, payload: GuestCheckoutIn, db: Session = De
         amount=event.ticket_price, currency=settings.AMERIABANK_CURRENCY, status="unverified",
         verification_code=_gen_code(), verification_sent_at=datetime.now(timezone.utc),
     )
+    # Rejects an unusable code here, before any email goes out.
+    _apply_promo_to_ticket(db, ticket, event, payload.promo_code, lang=payload.lang_pref)
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
@@ -492,17 +615,24 @@ def guest_ticket_verify(event_id: int, ticket_id: int, payload: GuestVerifyIn, d
 def guest_ticket_checkout(event_id: int, ticket_id: int, payload: GuestCheckoutIn, db: Session = Depends(get_db)):
     """Step 3 of 3: email is confirmed — actually start the Ameriabank
     payment. Seats are re-checked here since time has passed since step 1."""
-    if not (settings.AMERIABANK_CLIENT_ID and settings.AMERIABANK_USERNAME and settings.AMERIABANK_PASSWORD):
-        raise HTTPException(status_code=503, detail="Ticket purchases are not configured")
-
     ticket = db.query(GuestTicket).filter(GuestTicket.id == ticket_id, GuestTicket.event_id == event_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     if not ticket.email_verified:
         raise HTTPException(status_code=403, detail="Please verify your email first")
+    if ticket.status in ameriabank.PAID_STATUSES:
+        # Double-submit of an already-issued ticket (e.g. a free one).
+        return {"url": f"{settings.AMERIABANK_GUEST_SUCCESS_URL}?ticket=success"}
 
     event = _validate_guest_checkout_request(db, event_id, ticket.email)
     _reject_duplicate_paid_ticket(db, event_id, ticket.email, ticket.full_name)
+    _recheck_ticket_promo(db, ticket, event, lang=payload.lang_pref)
+
+    if Decimal(str(ticket.amount)) <= 0:
+        return _issue_free_ticket(db, ticket, event)
+
+    if not (settings.AMERIABANK_CLIENT_ID and settings.AMERIABANK_USERNAME and settings.AMERIABANK_PASSWORD):
+        raise HTTPException(status_code=503, detail="Ticket purchases are not configured")
 
     try:
         ticket.order_id = ameriabank.next_order_id(db)
@@ -513,7 +643,9 @@ def guest_ticket_checkout(event_id: int, ticket_id: int, payload: GuestCheckoutI
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     db.commit()
 
-    charge = ameriabank.charge_amount(event.ticket_price)
+    # ticket.amount, not event.ticket_price: it already has any promo
+    # discount taken off (and equals ticket_price when there's no code).
+    charge = ameriabank.charge_amount(ticket.amount)
     init_request = {"OrderID": ticket.order_id, "Amount": float(charge), "Currency": ticket.currency, "BackURL": settings.AMERIABANK_GUEST_BACK_URL}
     try:
         resp = ameriabank.init_payment(
@@ -540,7 +672,7 @@ def guest_ticket_checkout(event_id: int, ticket_id: int, payload: GuestCheckoutI
     ticket.payment_id = resp.get("PaymentID")
     db.commit()
 
-    mailer.track_event_async(ticket.email, "guest_checkout_started", {"event_title": event.title, "amount": float(event.ticket_price)})
+    mailer.track_event_async(ticket.email, "guest_checkout_started", {"event_title": event.title, "amount": float(ticket.amount), "promo_code": ticket.promo_code})
 
     lang = LANG_MAP.get(payload.lang_pref, "en")
     return {"url": ameriabank.payment_page_url(ticket.payment_id, lang)}
@@ -557,9 +689,6 @@ def member_guest_ticket_checkout(
     Skips email verification since the account's email is already trusted,
     and skips the account-conflict check the anonymous flow has (this *is*
     the account)."""
-    if not (settings.AMERIABANK_CLIENT_ID and settings.AMERIABANK_USERNAME and settings.AMERIABANK_PASSWORD):
-        raise HTTPException(status_code=503, detail="Ticket purchases are not configured")
-
     event = _validate_event_ticket_available(db, event_id)
     _reject_duplicate_paid_ticket(db, event_id, current_user.email, current_user.full_name)
 
@@ -569,9 +698,16 @@ def member_guest_ticket_checkout(
         amount=event.ticket_price, currency=settings.AMERIABANK_CURRENCY, status="started",
         email_verified=True,
     )
+    _apply_promo_to_ticket(db, ticket, event, payload.promo_code, user_id=current_user.id, lang=payload.lang_pref)
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
+
+    if Decimal(str(ticket.amount)) <= 0:
+        return _issue_free_ticket(db, ticket, event)
+
+    if not (settings.AMERIABANK_CLIENT_ID and settings.AMERIABANK_USERNAME and settings.AMERIABANK_PASSWORD):
+        raise HTTPException(status_code=503, detail="Ticket purchases are not configured")
 
     try:
         ticket.order_id = ameriabank.next_order_id(db)
@@ -582,7 +718,9 @@ def member_guest_ticket_checkout(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     db.commit()
 
-    charge = ameriabank.charge_amount(event.ticket_price)
+    # ticket.amount, not event.ticket_price: it already has any promo
+    # discount taken off (and equals ticket_price when there's no code).
+    charge = ameriabank.charge_amount(ticket.amount)
     init_request = {"OrderID": ticket.order_id, "Amount": float(charge), "Currency": ticket.currency, "BackURL": settings.AMERIABANK_GUEST_BACK_URL}
     try:
         resp = ameriabank.init_payment(
@@ -609,7 +747,7 @@ def member_guest_ticket_checkout(
     ticket.payment_id = resp.get("PaymentID")
     db.commit()
 
-    mailer.track_event_async(ticket.email, "guest_checkout_started", {"event_title": event.title, "amount": float(event.ticket_price)})
+    mailer.track_event_async(ticket.email, "guest_checkout_started", {"event_title": event.title, "amount": float(ticket.amount), "promo_code": ticket.promo_code})
 
     lang = LANG_MAP.get(payload.lang_pref, "en")
     return {"url": ameriabank.payment_page_url(ticket.payment_id, lang)}
@@ -664,23 +802,7 @@ async def guest_checkout_callback(request: Request, db: Session = Depends(get_db
             if not was_already_paid:
                 event = db.query(Event).filter(Event.id == ticket.event_id).first()
                 if is_success:
-                    if not ticket.checkin_token:
-                        ticket.checkin_token = secrets.token_urlsafe(24)
-                        db.commit()
-                    if event:
-                        mailer.send_guest_ticket_confirmation(
-                            ticket.email, ticket.full_name, event.title,
-                            format_for_email(event), event.location,
-                            checkin_payload=f"HC-GT:{ticket.id}:{ticket.checkin_token}",
-                        )
-                    mailer.track_event_async(ticket.email, "guest_ticket_purchased", {
-                        "event_title": event.title if event else None, "amount": float(ticket.amount),
-                    })
-                    parts = ticket.full_name.split(" ", 1)
-                    mailer.sync_contact_async(ticket.email, {
-                        "FIRSTNAME": parts[0], "LASTNAME": parts[1] if len(parts) > 1 else "",
-                        "SIGNUP_METHOD": "guest_ticket",
-                    })
+                    _deliver_paid_ticket(db, ticket, event)
                 else:
                     mailer.track_event_async(ticket.email, "guest_checkout_failed", {"response_message": ticket.response_message})
 

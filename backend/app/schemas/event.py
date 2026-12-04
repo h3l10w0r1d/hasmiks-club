@@ -86,6 +86,24 @@ class GuestCheckoutIn(BaseModel):
     email: str
     phone: Optional[str] = None
     lang_pref: Optional[str] = "en"
+    # Optional discount code, read at /start only — the price is fixed on the
+    # ticket row there and re-validated (never re-read) at checkout.
+    promo_code: Optional[str] = None
+
+
+class TicketPromoPreviewIn(BaseModel):
+    code: str
+    email: Optional[str] = None  # for the per-person limit, when already typed
+    lang_pref: Optional[str] = "en"
+
+
+class TicketPromoPreviewOut(BaseModel):
+    valid: bool
+    message: Optional[str] = None
+    code: Optional[str] = None
+    original_price: Optional[float] = None
+    final_price: Optional[float] = None
+    discount_amount: Optional[float] = None
 
 
 class GuestVerifyIn(BaseModel):
@@ -94,6 +112,7 @@ class GuestVerifyIn(BaseModel):
 
 class MemberGuestTicketIn(BaseModel):
     lang_pref: Optional[str] = "en"
+    promo_code: Optional[str] = None
 
 
 class GuestCheckoutStartOut(BaseModel):
@@ -113,6 +132,8 @@ class GuestTicketOut(BaseModel):
     email_verified: bool = False
     checked_in: bool
     created_at: datetime
+    promo_code: Optional[str] = None
+    discount_amount: Optional[Decimal] = None
 
     model_config = {"from_attributes": True}
 

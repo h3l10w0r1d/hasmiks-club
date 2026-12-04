@@ -51,4 +51,12 @@ class GuestTicket(Base):
     # scanned BY STAFF, since a guest has no logged-in account to self-check.
     checkin_token = Column(String(32), nullable=True, unique=True, index=True)
 
+    # Promo code snapshot (see migration 0036). `amount` above is what is
+    # actually charged: event.ticket_price minus discount_amount. A 100%-off
+    # code makes it 0, and that ticket is issued without any bank payment
+    # (payment_id stays NULL) — see events.py's _issue_free_guest_ticket.
+    promo_code_id = Column(Integer, ForeignKey("promo_codes.id", ondelete="SET NULL"), nullable=True)
+    promo_code = Column(String(32), nullable=True)
+    discount_amount = Column(Numeric(12, 2), nullable=False, default=0, server_default='0')
+
     event = relationship("Event", back_populates="guest_tickets")

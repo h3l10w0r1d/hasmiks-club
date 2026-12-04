@@ -126,8 +126,8 @@ def evaluate(db: Session, code_str: str, *, amount: Decimal, package_key: str | 
 
 def record_redemption(db: Session, promo: PromoCode, *, user_id: int | None = None,
                       email: str | None = None, member_package_id: int | None = None,
-                      gift_card_id: int | None = None, discount_amount: Decimal = Decimal("0"),
-                      bonus_credits: int = 0) -> None:
+                      gift_card_id: int | None = None, guest_ticket_id: int | None = None,
+                      discount_amount: Decimal = Decimal("0"), bonus_credits: int = 0) -> None:
     """Burn one use. Called only once a purchase is actually paid, so an
     abandoned or failed checkout never consumes the code."""
     db.add(PromoRedemption(
@@ -136,6 +136,7 @@ def record_redemption(db: Session, promo: PromoCode, *, user_id: int | None = No
         email=(email or "").strip().lower() or None,
         member_package_id=member_package_id,
         gift_card_id=gift_card_id,
+        guest_ticket_id=guest_ticket_id,
         discount_amount=discount_amount,
         bonus_credits=bonus_credits,
     ))

@@ -66,6 +66,7 @@ class PromoRedemption(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     member_package_id = Column(Integer, ForeignKey("member_packages.id", ondelete="SET NULL"), nullable=True)
     gift_card_id = Column(Integer, ForeignKey("gift_cards.id", ondelete="SET NULL"), nullable=True)
+    guest_ticket_id = Column(Integer, ForeignKey("guest_tickets.id", ondelete="SET NULL"), nullable=True, index=True)
     # The redeemer's email — what the per-person limit is enforced against
     # when there's no user_id to count.
     email = Column(String, nullable=True, index=True)

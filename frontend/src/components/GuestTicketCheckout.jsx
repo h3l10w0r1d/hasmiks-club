@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Ticket, Mail, ArrowRight } from 'lucide-react'
-import { guestTicketStart, guestTicketResendCode, guestTicketVerify, guestTicketCheckout } from '../api/events'
+import { guestTicketStart, guestTicketResendCode, guestTicketVerify, guestTicketCheckout, guestTicketPromoPreview } from '../api/events'
+import PromoCodeField from './PromoCodeField'
 
 /* Buying a single ticket without an account.
  *
@@ -34,6 +35,8 @@ const copy = {
     resendIn: (s) => `Send a new code (${s}s)`,
     back: 'Use a different email',
     payNote: 'You will be taken to Ameriabank to pay securely.',
+    freeNote: 'This code makes your ticket free — no payment needed. It arrives by email right after you confirm.',
+    verifyFree: 'Verify & get ticket',
     required: 'Please fill in your name, email and phone number.',
     error: 'Something went wrong — please try again.',
     total: 'Total',
@@ -55,6 +58,8 @@ const copy = {
     resendIn: (s) => `Ուղարկել նոր կոդ (${s}վ)`,
     back: 'Օգտագործել այլ էլ. փոստ',
     payNote: 'Դուք կտեղափոխվեք Ameriabank՝ ապահով վճարելու համար:',
+    freeNote: 'Այս կոդով ձեր տոմսն անվճար է, վճարել պետք չէ: Տոմսը կստանաք էլ. փոստով՝ հաստատելուց անմիջապես հետո:',
+    verifyFree: 'Հաստատել և ստանալ տոմսը',
     required: 'Խնդրում ենք լրացնել անունը, էլ. փոստը և հեռախոսահամարը:',
     error: 'Ինչ-որ բան սխալ գնաց — խնդրում ենք կրկին փորձել:',
     total: 'Ընդամենը',
@@ -70,6 +75,9 @@ export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [cooldown, setCooldown] = useState(0)
+  // Result of a promo preview ({ code, original_price, final_price, ... }).
+  // Only shown to the buyer — /start prices the ticket again server-side.
+  const [promo, setPromo] = useState(null)
 
   useEffect(() => {
     if (cooldown <= 0) return undefined
@@ -88,7 +96,7 @@ export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
     }
     setBusy(true); setError('')
     try {
-      const res = await guestTicketStart(event.id, { ...form, lang_pref: lang })
+      const res = await guestTicketStart(event.id, { ...form, lang_pref: lang, promo_code: promo?.code })
       setTicketId(res.ticket_id)
       setCooldown(res.resend_available_in || 60)
       setStep('code')
@@ -120,6 +128,8 @@ export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
   }
 
   const price = event.ticket_price != null ? Number(event.ticket_price) : null
+  const finalPrice = promo ? Number(promo.final_price) : price
+  const isFree = promo != null && finalPrice <= 0
 
   return (
     <div style={styles.box}>
@@ -132,7 +142,10 @@ export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
         {price != null && (
           <div style={styles.price}>
             <span style={styles.priceLabel}>{t.total}</span>
-            <span style={styles.priceValue}>֏{price.toLocaleString()}</span>
+            <span style={styles.priceValue}>
+              {promo && <s style={styles.priceOld}>֏{price.toLocaleString()}</s>}
+              ֏{finalPrice.toLocaleString()}
+            </span>
           </div>
         )}
       </div>
@@ -153,6 +166,15 @@ export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
               <input style={styles.input} value={form.phone} onChange={set('phone')} autoComplete="tel" />
             </label>
           </div>
+          {price != null && price > 0 && (
+            <div className="promo-slot">
+              <PromoCodeField
+                lang={lang}
+                onApplied={setPromo}
+                validate={(code) => guestTicketPromoPreview(event.id, { code, email: form.email.trim(), lang_pref: lang })}
+              />
+            </div>
+          )}
           {error && <p style={styles.error}>{error}</p>}
           <div style={styles.actions}>
             <button type="submit" style={styles.primary} disabled={busy}>
@@ -183,10 +205,10 @@ export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
             />
           </label>
           {error && <p style={styles.error}>{error}</p>}
-          <p style={styles.note}>{t.payNote}</p>
+          <p style={styles.note}>{isFree ? t.freeNote : t.payNote}</p>
           <div style={styles.actions}>
             <button type="submit" style={styles.primary} disabled={busy || code.length < 6}>
-              {busy ? t.verifying : t.verify}
+              {busy ? t.verifying : (isFree ? t.verifyFree : t.verify)}
             </button>
             <button type="button" style={styles.ghost} onClick={resend} disabled={cooldown > 0}>
               {cooldown > 0 ? t.resendIn(cooldown) : t.resend}
@@ -210,6 +232,7 @@ const styles = {
   price: { marginLeft: 'auto', textAlign: 'right' },
   priceLabel: { display: 'block', fontSize: 11, color: '#A99B8A', textTransform: 'uppercase', letterSpacing: '.06em' },
   priceValue: { fontSize: 20, fontWeight: 700, color: '#2c1a1a' },
+  priceOld: { color: '#A99B8A', fontSize: 14, fontWeight: 400, marginRight: 8 },
   form: { display: 'flex', flexDirection: 'column', gap: 12 },
   row: { display: 'flex', gap: 12, flexWrap: 'wrap' },
   field: { display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 160px' },

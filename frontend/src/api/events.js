@@ -16,8 +16,11 @@ export const selfCheckin = (eventId, token) => client.post(`/events/${eventId}/c
 export const getCheckinToken = (eventId) => client.get(`/admin/events/${eventId}/checkin-token`).then(r => r.data)
 
 // one-time guest ticket (no account), 3 steps: start (emails a code) -> verify -> checkout (returns { url })
-export const guestTicketStart = (eventId, { full_name, email, phone, lang_pref }) =>
-  client.post(`/events/${eventId}/guest-ticket/start`, { full_name, email, phone, lang_pref }).then((r) => r.data)
+export const guestTicketStart = (eventId, { full_name, email, phone, lang_pref, promo_code }) =>
+  client.post(`/events/${eventId}/guest-ticket/start`, { full_name, email, phone, lang_pref, promo_code: promo_code || null }).then((r) => r.data)
+// What a promo code makes the ticket cost — informational; /start re-prices it.
+export const guestTicketPromoPreview = (eventId, { code, email, lang_pref }) =>
+  client.post(`/events/${eventId}/guest-ticket/promo/preview`, { code, email: email || null, lang_pref }).then((r) => r.data)
 export const guestTicketResendCode = (eventId, ticketId) =>
   client.post(`/events/${eventId}/guest-ticket/${ticketId}/resend-code`).then((r) => r.data)
 export const guestTicketVerify = (eventId, ticketId, code) =>

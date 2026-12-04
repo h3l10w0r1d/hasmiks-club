@@ -2523,7 +2523,14 @@ export default function AdminPage() {
                               <TableCell className="text-muted-foreground text-xs">{t.email}</TableCell>
                               <TableCell className="text-muted-foreground text-xs whitespace-nowrap">{t.phone || '—'}</TableCell>
                               <TableCell className="text-sm">{t.event_title || '—'}</TableCell>
-                              <TableCell className="text-sm">{t.amount} AMD</TableCell>
+                              <TableCell className="text-sm">
+                                {Number(t.amount) === 0 && t.promo_code ? 'Free' : `${t.amount} AMD`}
+                                {t.promo_code && (
+                                  <span className="block text-xs text-muted-foreground">
+                                    {t.promo_code}{Number(t.discount_amount) > 0 && ` · −֏${Number(t.discount_amount).toLocaleString()}`}
+                                  </span>
+                                )}
+                              </TableCell>
                               <TableCell><Badge variant={STATUS_BADGE[t.status] || 'muted'}>{t.status}</Badge></TableCell>
                               <TableCell>{t.email_verified ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <XCircle className="h-4 w-4 text-muted-foreground" />}</TableCell>
                               <TableCell>{t.checked_in ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <XCircle className="h-4 w-4 text-muted-foreground" />}</TableCell>
