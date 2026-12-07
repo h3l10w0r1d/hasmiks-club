@@ -461,14 +461,21 @@ def _price_ticket(db: Session, event: Event, code: str | None, *, email: str | N
                   quantity: int = 1) -> tuple[PromoCode | None, Decimal, Decimal]:
     """(promo or None, amount to charge, discount) for the WHOLE order.
 
-    The promo is evaluated against the order total, not the unit price, so a
-    fixed "5000 off" comes off the order once rather than off every seat,
-    and a percentage scales by itself."""
-    price = Decimal(str(event.ticket_price)) * quantity
+    The discount is worked out PER TICKET and then multiplied by the
+    quantity, so "4000 off" takes 4000 off each seat: two tickets save 8000.
+    Evaluating against the order total instead would have taken a fixed
+    amount off once no matter how many seats were bought, which is not what
+    a per-ticket offer means to the person who was given the code.
+
+    A percentage behaves identically either way. The clamp inside
+    promo_core.evaluate also lands in the right place here: an amount larger
+    than one ticket makes that ticket free rather than eating into the next
+    one."""
+    unit = Decimal(str(event.ticket_price))
     if not code or not code.strip():
-        return None, price, Decimal("0")
+        return None, unit * quantity, Decimal("0")
     try:
-        promo, original, final, _bonus = promo_core.evaluate(db, code, amount=price, email=email, user_id=user_id)
+        promo, original, final, _bonus = promo_core.evaluate(db, code, amount=unit, email=email, user_id=user_id)
     except promo_core.PromoError as exc:
         raise HTTPException(status_code=400, detail=exc.message(lang))
     if final >= original:
@@ -478,7 +485,7 @@ def _price_ticket(db: Session, event: Event, code: str | None, *, email: str | N
             "This promo code doesn't apply to event tickets.",
             "Այս պրոմո կոդը չի գործում միջոցառման տոմսերի համար:",
         ).message(lang))
-    return promo, final, original - final
+    return promo, final * quantity, (original - final) * quantity
 
 
 def _apply_promo_to_ticket(db: Session, ticket: GuestTicket, event: Event, code: str | None, *,
