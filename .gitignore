@@ -32,7 +32,11 @@ __pycache__/
 backend/venv/
 backend/.env
 frontend/.env
+# and any copy of it — a stray backup is how one got committed once
+frontend/.env.*
+!frontend/.env.example
 .claude/
 
 # Locally rendered email-template previews (dev tool, see app/core/email.py)
 backend/docs/email-previews/
+frontend/.capture-tutorial.mjs
