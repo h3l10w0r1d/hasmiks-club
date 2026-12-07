@@ -369,8 +369,16 @@ def send_guest_verification_code(to: str, name: str, code: str, event_title: str
     send_async(to, name, f"Ձեր հաստատման կոդը · Your verification code: {code}", html)
 
 
-def send_guest_ticket_confirmation(to: str, name: str, event_title: str, event_date: str, location: str, checkin_payload: Optional[str] = None) -> None:
+def send_guest_ticket_confirmation(to: str, name: str, event_title: str, event_date: str, location: str, checkin_payload: Optional[str] = None, quantity: int = 1) -> None:
     name, event_title, location = _e(name), _e(event_title), _e(location)
+    # One order can hold several seats, and the single QR admits all of them
+    # — so the count has to be stated, or the buyer brings two friends to a
+    # door whose scanner says "1".
+    qty = max(1, int(quantity or 1))
+    seats_hy = f'<p>👥 <strong>Տոմսերի քանակը՝</strong> {qty}</p>' if qty > 1 else ''
+    seats_en = f'<p>👥 <strong>Tickets:</strong> {qty}</p>' if qty > 1 else ''
+    qr_note_hy = (f'Այս մեկ QR կոդը վավեր է {qty} հոգու համար։ ' if qty > 1 else '')
+    qr_note_en = (f'This one QR code admits {qty} people. ' if qty > 1 else '')
     qr_html = ""
     if checkin_payload:
         qr_url = qr_image_url(checkin_payload)
@@ -378,7 +386,7 @@ def send_guest_ticket_confirmation(to: str, name: str, event_title: str, event_d
             qr_html = f"""
             <div style="text-align:center;margin:24px 0;">
               <img src="{qr_url}" alt="Check-in QR code" width="200" height="200" style="width:200px;height:200px;border:8px solid #fff;box-shadow:0 2px 12px rgba(0,0,0,.1);" />
-              <p class="small" style="margin-top:8px;">Ցույց տվեք այս QR կոդը մուտքի մոտ. տպելու կարիք չկա, հեռախոսի էկրանը լիովին բավական է։ · Show this QR code at the door — no need to print it, your phone screen works just fine.</p>
+              <p class="small" style="margin-top:8px;">{qr_note_hy}Ցույց տվեք այս QR կոդը մուտքի մոտ. տպելու կարիք չկա, հեռախոսի էկրանը լիովին բավական է։ · {qr_note_en}Show this QR code at the door — no need to print it, your phone screen works just fine.</p>
             </div>
             """
     html = _wrap(_bilingual(f"""
@@ -387,6 +395,7 @@ def send_guest_ticket_confirmation(to: str, name: str, event_title: str, event_d
     <div class="meta">
       <p>📍 <strong>Վայր՝</strong> {location}</p>
       <p>🗓 <strong>Ամսաթիվ՝</strong> {event_date}</p>
+      {seats_hy}
     </div>
     {qr_html}
     <p>Պահեք այս նամակը. վերևի QR կոդով է մեր թիմը ձեզ մուտք գրանցելու մուտքի մոտ, այնպես որ առանձին տպագիր կամ անձնագրի ստուգում պետք չէ։</p>
@@ -397,6 +406,7 @@ def send_guest_ticket_confirmation(to: str, name: str, event_title: str, event_d
     <div class="meta">
       <p>📍 <strong>Location:</strong> {location}</p>
       <p>🗓 <strong>Date:</strong> {event_date}</p>
+      {seats_en}
     </div>
     <p>Hold on to this email — your QR code above is what our team will scan you in with at the door, so no separate printout or ID check is needed.</p>
     <p class="signoff">We look forward to seeing you there!<br><strong>Hasmik's Club</strong></p>

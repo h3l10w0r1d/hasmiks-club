@@ -237,6 +237,19 @@ export default function EventDetailPage({ lang = 'en' }) {
                   <span style={{ color: '#ddd' }}>·</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><CalendarDays size={14} /> {formatDate(ev.event_date, lang, ev.timezone)}</span>
                 </div>
+                {/* Second entry point, directly under the date. The one in
+                    the footer sits below the whole description, which on a
+                    phone is several screens down. */}
+                {sellsTickets && !isPast && !ev.guest_tickets_full && (
+                  <div style={styles.buyUnderDate}>
+                    <button type="button" style={styles.btnPrimary} onClick={() => setBuying(true)}>
+                      {t.buyTicket}
+                    </button>
+                    {ev.ticket_price != null && (
+                      <span style={styles.buyPrice}>֏{Number(ev.ticket_price).toLocaleString()}</span>
+                    )}
+                  </div>
+                )}
               </div>
               {!isPast && (
                 <span style={ev.is_full || ev.seats_available === 0 ? styles.badgeFull : styles.badgeOpen}>
@@ -338,6 +351,8 @@ const styles = {
   mapEmbed: { border: 0, borderRadius: 12, display: 'block', marginBottom: 24 },
   cardFooter: { display: 'flex', alignItems: 'center', gap: 14, paddingTop: 20, borderTop: '1px solid #f5ecee', flexWrap: 'wrap' },
   hint: { fontSize: 14, color: '#786050' },
+  buyUnderDate: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 14 },
+  buyPrice: { fontSize: 15, fontWeight: 600, color: '#2c1a1a' },
   badgeOpen: { display: 'inline-block', padding: '4px 12px', borderRadius: 20, background: '#edfaf3', color: '#2a7a50', fontSize: 12, fontWeight: 600, border: '1px solid #c5eddb', flexShrink: 0 },
   badgeFull: { display: 'inline-block', padding: '4px 12px', borderRadius: 20, background: '#fef2f2', color: '#7E3434', fontSize: 12, fontWeight: 600, border: '1px solid #f5d0d0', flexShrink: 0 },
   btnPrimary: { display: 'inline-flex', alignItems: 'center', gap: 6, padding: '11px 26px', borderRadius: 8, background: '#7E3434', color: '#fff', fontSize: 14, fontWeight: 600, border: 'none', cursor: 'pointer', letterSpacing: '0.03em' },

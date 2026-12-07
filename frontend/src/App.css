@@ -2721,3 +2721,103 @@ a.ci-row:hover .ci-value{color:var(--rose)}
   .blog-grid { grid-template-columns: 1fr; gap: 18px; }
   .blog-body { font-size: 16px; }
 }
+
+/* ─── One-time ticket popup ───────────────────────────────────────────────
+   Deliberately oversized: the buyers are women 60+ on a phone, often making
+   their first online purchase. Touch targets are 48px+, the body type is
+   17px rather than the site's 15px, and the total and the email address are
+   the two largest things in the dialog. */
+.gt-overlay {
+  position: fixed; inset: 0; z-index: 1200;
+  background: rgba(24, 12, 4, .55);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 24px 16px; overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.gt-modal {
+  position: relative;
+  width: 100%; max-width: 460px; margin: auto;
+  background: #fff; border-radius: 20px;
+  border: 1px solid #EFE1C8;
+  box-shadow: 0 24px 64px rgba(24, 12, 4, .28);
+  padding: 26px 24px 24px;
+  font-family: 'Jost', 'Noto Sans Armenian', 'Inter', sans-serif;
+}
+.gt-close {
+  position: absolute; top: 10px; right: 10px;
+  width: 44px; height: 44px; border: 0; border-radius: 50%;
+  background: none; color: #A99B8A; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.gt-close:hover { background: #FBF6EC; color: #7E3434; }
+
+.gt-head { display: flex; gap: 12px; align-items: flex-start; margin: 0 36px 18px 0; }
+.gt-icon {
+  flex: none; width: 38px; height: 38px; border-radius: 12px;
+  background: #FBF6EC; color: #7E3434;
+  display: flex; align-items: center; justify-content: center;
+}
+.gt-title {
+  margin: 0; font-size: 23px; font-weight: 600; color: #2c1a1a;
+  font-family: 'Cormorant Garamond', 'Noto Sans Armenian', Georgia, serif;
+}
+.gt-sub { margin: 3px 0 0; font-size: 14.5px; color: #786050; line-height: 1.5; }
+
+.gt-form { display: flex; flex-direction: column; gap: 15px; }
+
+.gt-qty-block { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.gt-qty-label { font-size: 16px; color: #2c1a1a; font-weight: 600; }
+.gt-qty { display: inline-flex; align-items: center; border: 1px solid #E4D8C5; border-radius: 999px; overflow: hidden; }
+.gt-qty button {
+  width: 52px; height: 48px; border: 0; background: #FBF6EC; color: #7E3434;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.gt-qty button:disabled { opacity: .35; cursor: default; }
+.gt-qty button:not(:disabled):hover { background: #f3e6d4; }
+.gt-qty-value { min-width: 56px; text-align: center; font-size: 22px; font-weight: 700; color: #2c1a1a; }
+.gt-qty-note { font-size: 13px; color: #7E3434; }
+
+.gt-total {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  background: #FBF6EC; border: 1px solid #EFE1C8; border-radius: 14px;
+  padding: 14px 18px;
+}
+.gt-total-label { font-size: 12px; letter-spacing: .07em; text-transform: uppercase; color: #A99B8A; }
+.gt-total-value { margin-left: auto; font-size: 27px; font-weight: 700; color: #2c1a1a; }
+.gt-total-old { color: #A99B8A; font-size: 17px; font-weight: 400; margin-right: 8px; }
+.gt-total-each { width: 100%; font-size: 13px; color: #786050; }
+
+.gt-field { display: flex; flex-direction: column; gap: 5px; }
+.gt-field > span { font-size: 14.5px; color: #48301E; }
+.gt-field input {
+  padding: 13px 14px; border-radius: 11px; border: 1px solid #E4D8C5;
+  background: #fff; font-size: 17px; font-family: inherit; color: #2c1a1a; outline: none;
+  min-height: 50px;
+}
+.gt-field input:focus { border-color: #7E3434; box-shadow: 0 0 0 3px rgba(126, 52, 52, .10); }
+
+.gt-confirm {
+  display: flex; flex-direction: column; gap: 2px;
+  background: #F4F8F3; border: 1px solid #cfe3cd; border-radius: 12px; padding: 12px 15px;
+}
+.gt-confirm-label { font-size: 13px; color: #4a6a4a; }
+.gt-confirm-email { font-size: 17px; color: #1f3d1f; word-break: break-all; }
+.gt-confirm-hint { font-size: 12.5px; color: #5c7a5c; }
+
+.gt-error { margin: 0; color: #7E3434; font-size: 14.5px; }
+
+.gt-pay {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  background: #7E3434; color: #fff; border: 0; border-radius: 999px;
+  padding: 16px 26px; font-size: 17px; font-weight: 700; font-family: inherit;
+  cursor: pointer; min-height: 56px; width: 100%;
+}
+.gt-pay:hover:not(:disabled) { background: #6a2b2b; }
+.gt-pay:disabled { opacity: .6; cursor: default; }
+.gt-note { margin: 0; font-size: 13px; color: #A99B8A; line-height: 1.55; text-align: center; }
+
+@media (max-width: 520px) {
+  .gt-overlay { padding: 12px 10px; }
+  .gt-modal { padding: 22px 18px 20px; border-radius: 18px; }
+  .gt-title { font-size: 21px; }
+}

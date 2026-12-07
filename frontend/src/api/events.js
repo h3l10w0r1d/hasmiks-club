@@ -15,15 +15,18 @@ export const getWaitlistPosition = (eventId) => client.get(`/events/${eventId}/w
 export const selfCheckin = (eventId, token) => client.post(`/events/${eventId}/checkin-self`, null, { params: { token } })
 export const getCheckinToken = (eventId) => client.get(`/admin/events/${eventId}/checkin-token`).then(r => r.data)
 
-// one-time guest ticket (no account), 3 steps: start (emails a code) -> verify -> checkout (returns { url })
-export const guestTicketStart = (eventId, { full_name, email, phone, lang_pref, promo_code }) =>
-  client.post(`/events/${eventId}/guest-ticket/start`, { full_name, email, phone, lang_pref, promo_code: promo_code || null }).then((r) => r.data)
-// What a promo code makes the ticket cost — informational; /start re-prices it.
-export const guestTicketPromoPreview = (eventId, { code, email, lang_pref }) =>
-  client.post(`/events/${eventId}/guest-ticket/promo/preview`, { code, email: email || null, lang_pref }).then((r) => r.data)
-export const guestTicketResendCode = (eventId, ticketId) =>
-  client.post(`/events/${eventId}/guest-ticket/${ticketId}/resend-code`).then((r) => r.data)
-export const guestTicketVerify = (eventId, ticketId, code) =>
-  client.post(`/events/${eventId}/guest-ticket/${ticketId}/verify`, { code }).then((r) => r.data)
-export const guestTicketCheckout = (eventId, ticketId, { full_name, email, lang_pref }) =>
-  client.post(`/events/${eventId}/guest-ticket/${ticketId}/checkout`, { full_name, email, lang_pref }).then((r) => r.data)
+// One-time ticket, no account: start the order, then go straight to the bank.
+// There is no email-confirmation step any more — see GuestTicketCheckout.
+export const guestTicketStart = (eventId, { full_name, email, phone, quantity, lang_pref, promo_code }) =>
+  client.post(`/events/${eventId}/guest-ticket/start`,
+    { full_name, email, phone, quantity, lang_pref, promo_code }).then((r) => r.data)
+
+export const guestTicketCheckout = (eventId, ticketId, { full_name, email, phone, quantity, lang_pref }) =>
+  client.post(`/events/${eventId}/guest-ticket/${ticketId}/checkout`,
+    { full_name, email, phone, quantity, lang_pref }).then((r) => r.data)
+
+// What a code makes the WHOLE order cost; re-quote it whenever the quantity
+// changes, since a fixed-amount code comes off the order once.
+export const guestTicketPromoPreview = (eventId, { code, email, lang_pref, quantity }) =>
+  client.post(`/events/${eventId}/guest-ticket/promo/preview`,
+    { code, email, lang_pref, quantity }).then((r) => r.data)

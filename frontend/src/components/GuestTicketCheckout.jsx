@@ -1,94 +1,132 @@
-import { useState, useEffect } from 'react'
-import { Ticket, Mail, ArrowRight } from 'lucide-react'
-import { guestTicketStart, guestTicketResendCode, guestTicketVerify, guestTicketCheckout, guestTicketPromoPreview } from '../api/events'
+import { useState, useEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import { Ticket, X, Minus, Plus, ArrowRight } from 'lucide-react'
+import { guestTicketStart, guestTicketCheckout, guestTicketPromoPreview } from '../api/events'
 import PromoCodeField from './PromoCodeField'
 
-/* Buying a single ticket without an account.
+/* Buying seats at an event without an account, as a popup.
  *
- * Deliberately has no password, no account creation and no profile step —
- * a one-time buyer is not becoming a member, and asking them to register
- * is the fastest way to lose the sale. All they give is a name, an email
- * and a phone number; the ticket and its QR code arrive by email.
+ * Three deliberate choices, all for the same audience — women in their 60s
+ * and 70s buying on a phone, often for the first time:
  *
- * The one extra screen is the emailed code. It is there because the ticket
- * is DELIVERED by email: a mistyped address would otherwise mean a paid
- * ticket that nobody can ever reach, and that gets discovered at the door.
- * The backend enforces this too (checkout 403s until the email is verified),
- * so it isn't a UI formality.
+ *  - No account, no password, no profile. A one-time buyer is not becoming
+ *    a member; asking her to register is where the sale is lost.
+ *  - No emailed confirmation code. It used to sit between the form and the
+ *    bank to catch a mistyped address (the ticket is delivered by email, so
+ *    a typo means a paid ticket nobody receives). It cost a whole extra
+ *    screen, which is the step this audience abandons, so the address is
+ *    instead shown back in large type beside the pay button.
+ *  - A popup rather than a panel further down the page. Inline, the form
+ *    appeared below the fold and people did not realise anything had
+ *    happened when they pressed the button.
  */
+
+const MAX_PER_ORDER = 10
 
 const copy = {
   en: {
-    heading: 'Buy a one-time ticket',
+    heading: 'Buy a ticket',
     sub: 'No account needed — your ticket arrives by email.',
+    howMany: 'How many tickets?',
     name: 'Full name',
     email: 'Email',
     phone: 'Phone',
-    continue: 'Continue',
-    sending: 'Sending…',
-    codeHeading: 'Check your email',
-    codeSub: (email) => `We sent a 6-digit code to ${email}. Enter it to continue to payment.`,
-    code: '6-digit code',
-    verify: 'Verify & pay',
-    verifying: 'Verifying…',
-    resend: 'Send a new code',
-    resendIn: (s) => `Send a new code (${s}s)`,
-    back: 'Use a different email',
-    payNote: 'You will be taken to Ameriabank to pay securely.',
-    freeNote: 'This code makes your ticket free — no payment needed. It arrives by email right after you confirm.',
-    verifyFree: 'Verify & get ticket',
+    pay: 'Continue to payment',
+    payFree: 'Get my ticket',
+    sending: 'Please wait…',
+    ticketTo: 'The ticket will be sent to:',
+    checkEmail: 'Please check this address is correct.',
+    payNote: 'You will be taken to Ameriabank to pay securely by card.',
+    freeNote: 'This code makes your ticket free — no payment needed.',
     required: 'Please fill in your name, email and phone number.',
     error: 'Something went wrong — please try again.',
     total: 'Total',
+    each: 'each',
+    seatsLeft: (n) => `only ${n} left`,
+    close: 'Close',
+    oneQr: (n) => `One QR code for all ${n} of you.`,
   },
   hy: {
-    heading: 'Գնել միանվագ տոմս',
-    sub: 'Հաշիվ պետք չէ. ձեր տոմսը կստանաք էլ. փոստով:',
+    heading: 'Գնել տոմս',
+    sub: 'Հաշիվ պետք չէ։ Տոմսը կստանաք էլ. փոստով։',
+    howMany: 'Քանի՞ տոմս',
     name: 'Անուն Ազգանուն',
     email: 'Էլ. փոստ',
     phone: 'Հեռախոս',
-    continue: 'Շարունակել',
-    sending: 'Ուղարկվում է…',
-    codeHeading: 'Ստուգե՛ք ձեր էլ. փոստը',
-    codeSub: (email) => `${email} հասցեին ուղարկեցինք 6-նիշանոց կոդ: Մուտքագրե՛ք այն՝ վճարմանն անցնելու համար:`,
-    code: '6-նիշանոց կոդ',
-    verify: 'Հաստատել և վճարել',
-    verifying: 'Ստուգվում է…',
-    resend: 'Ուղարկել նոր կոդ',
-    resendIn: (s) => `Ուղարկել նոր կոդ (${s}վ)`,
-    back: 'Օգտագործել այլ էլ. փոստ',
-    payNote: 'Դուք կտեղափոխվեք Ameriabank՝ ապահով վճարելու համար:',
-    freeNote: 'Այս կոդով ձեր տոմսն անվճար է, վճարել պետք չէ: Տոմսը կստանաք էլ. փոստով՝ հաստատելուց անմիջապես հետո:',
-    verifyFree: 'Հաստատել և ստանալ տոմսը',
-    required: 'Խնդրում ենք լրացնել անունը, էլ. փոստը և հեռախոսահամարը:',
-    error: 'Ինչ-որ բան սխալ գնաց — խնդրում ենք կրկին փորձել:',
+    pay: 'Անցնել վճարման',
+    payFree: 'Ստանալ տոմսը',
+    sending: 'Խնդրում ենք սպասել…',
+    ticketTo: 'Տոմսը կուղարկվի այս հասցեին՝',
+    checkEmail: 'Խնդրում ենք ստուգել, որ հասցեն ճիշտ է։',
+    payNote: 'Դուք կտեղափոխվեք Ameriabank՝ քարտով ապահով վճարելու համար։',
+    freeNote: 'Այս կոդով ձեր տոմսն անվճար է։ Վճարել պետք չէ։',
+    required: 'Խնդրում ենք լրացնել անունը, էլ. փոստը և հեռախոսահամարը։',
+    error: 'Ինչ-որ բան սխալ գնաց։ Խնդրում ենք կրկին փորձել։',
     total: 'Ընդամենը',
+    each: 'մեկը',
+    seatsLeft: (n) => `մնացել է ${n}`,
+    close: 'Փակել',
+    oneQr: (n) => `Մեկ QR կոդ՝ բոլոր ${n}-ի համար։`,
   },
 }
 
 export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
   const t = copy[lang] ?? copy.en
-  const [step, setStep] = useState('details') // details | code
   const [form, setForm] = useState({ full_name: '', email: '', phone: '' })
-  const [ticketId, setTicketId] = useState(null)
-  const [code, setCode] = useState('')
+  const [quantity, setQuantity] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [cooldown, setCooldown] = useState(0)
-  // Result of a promo preview ({ code, original_price, final_price, ... }).
-  // Only shown to the buyer — /start prices the ticket again server-side.
+  // Result of the last promo preview, priced for the CURRENT quantity.
   const [promo, setPromo] = useState(null)
 
+  const unit = event.ticket_price != null ? Number(event.ticket_price) : 0
+  // Never offer more seats than the event can actually sell; the server
+  // refuses an over-large order anyway, but the picker shouldn't invite one.
+  const available = event.guest_tickets_available ?? event.seats_available ?? MAX_PER_ORDER
+  const maxQty = Math.max(1, Math.min(MAX_PER_ORDER, available))
+
+  const fullTotal = unit * quantity
+  const total = promo ? Number(promo.final_price) : fullTotal
+  const isFree = promo != null && total <= 0
+
+  const preview = useCallback(
+    (code, qty) => guestTicketPromoPreview(event.id, {
+      code, email: form.email.trim(), lang_pref: lang, quantity: qty,
+    }),
+    [event.id, form.email, lang],
+  )
+
+  // Changing the quantity changes the order total, so an already-applied
+  // code has to be re-quoted against it. Done in the handler rather than an
+  // effect, and the badge shows no figure (showAmount={false}) so nothing
+  // stale can be on screen between the two.
+  const changeQty = async (next) => {
+    const q = Math.min(maxQty, Math.max(1, next))
+    setQuantity(q)
+    if (!promo?.code) return
+    try {
+      const res = await preview(promo.code, q)
+      setPromo(res.valid ? res : null)
+    } catch { setPromo(null) }
+  }
+
+  const close = useCallback(() => { if (!busy) onCancel?.() }, [busy, onCancel])
+
+  // Escape closes, and the page behind must not scroll while this is open.
   useEffect(() => {
-    if (cooldown <= 0) return undefined
-    const id = setTimeout(() => setCooldown((n) => n - 1), 1000)
-    return () => clearTimeout(id)
-  }, [cooldown])
+    const onKey = (e) => { if (e.key === 'Escape') close() }
+    document.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prev
+    }
+  }, [close])
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
-  const fail = (err) => setError(err?.response?.data?.detail || t.error)
 
-  const submitDetails = async (e) => {
+  const submit = async (e) => {
     e.preventDefault()
     if (!form.full_name.trim() || !form.email.trim() || !form.phone.trim()) {
       setError(t.required)
@@ -96,161 +134,105 @@ export default function GuestTicketCheckout({ event, lang = 'en', onCancel }) {
     }
     setBusy(true); setError('')
     try {
-      const res = await guestTicketStart(event.id, { ...form, lang_pref: lang, promo_code: promo?.code })
-      setTicketId(res.ticket_id)
-      setCooldown(res.resend_available_in || 60)
-      setStep('code')
-    } catch (err) { fail(err) } finally { setBusy(false) }
-  }
-
-  const submitCode = async (e) => {
-    e.preventDefault()
-    setBusy(true); setError('')
-    try {
-      await guestTicketVerify(event.id, ticketId, code.trim())
-      // Verified — go straight on to the bank rather than making them press
-      // a second button for something they already committed to.
-      const { url } = await guestTicketCheckout(event.id, ticketId, {
-        full_name: form.full_name, email: form.email, lang_pref: lang,
+      // Open the order, then go straight on to the bank — there is nothing
+      // in between any more.
+      const started = await guestTicketStart(event.id, {
+        ...form, quantity, lang_pref: lang, promo_code: promo?.code,
+      })
+      const { url } = await guestTicketCheckout(event.id, started.ticket_id, {
+        full_name: form.full_name, email: form.email, phone: form.phone,
+        quantity, lang_pref: lang,
       })
       if (url) window.location.href = url
-      else setError(t.error)
-    } catch (err) { fail(err); setBusy(false) }
+      else { setError(t.error); setBusy(false) }
+    } catch (err) {
+      setError(err?.response?.data?.detail || t.error)
+      setBusy(false)
+    }
   }
 
-  const resend = async () => {
-    if (cooldown > 0) return
-    setError('')
-    try {
-      const res = await guestTicketResendCode(event.id, ticketId)
-      setCooldown(res.resend_available_in || 60)
-    } catch (err) { fail(err) }
-  }
+  return createPortal(
+    <div className="gt-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}>
+      <div className="gt-modal" role="dialog" aria-modal="true" aria-label={t.heading}>
+        <button type="button" className="gt-close" onClick={close} aria-label={t.close}><X size={20} /></button>
 
-  const price = event.ticket_price != null ? Number(event.ticket_price) : null
-  const finalPrice = promo ? Number(promo.final_price) : price
-  const isFree = promo != null && finalPrice <= 0
-
-  return (
-    <div style={styles.box}>
-      <div style={styles.head}>
-        <Ticket size={16} />
-        <div>
-          <div style={styles.heading}>{t.heading}</div>
-          <div style={styles.sub}>{t.sub}</div>
+        <div className="gt-head">
+          <span className="gt-icon"><Ticket size={18} /></span>
+          <div>
+            <h2 className="gt-title">{t.heading}</h2>
+            <p className="gt-sub">{t.sub}</p>
+          </div>
         </div>
-        {price != null && (
-          <div style={styles.price}>
-            <span style={styles.priceLabel}>{t.total}</span>
-            <span style={styles.priceValue}>
-              {promo && <s style={styles.priceOld}>֏{price.toLocaleString()}</s>}
-              ֏{finalPrice.toLocaleString()}
-            </span>
-          </div>
-        )}
-      </div>
 
-      {step === 'details' && (
-        <form onSubmit={submitDetails} style={styles.form}>
-          <div style={styles.row}>
-            <label style={styles.field}>
-              <span style={styles.label}>{t.name}</span>
-              <input style={styles.input} value={form.full_name} onChange={set('full_name')} autoComplete="name" />
-            </label>
-            <label style={styles.field}>
-              <span style={styles.label}>{t.email}</span>
-              <input style={styles.input} type="email" value={form.email} onChange={set('email')} autoComplete="email" />
-            </label>
-            <label style={styles.field}>
-              <span style={styles.label}>{t.phone}</span>
-              <input style={styles.input} value={form.phone} onChange={set('phone')} autoComplete="tel" />
-            </label>
+        <form onSubmit={submit} className="gt-form">
+          <div className="gt-qty-block">
+            <span className="gt-qty-label">{t.howMany}</span>
+            <div className="gt-qty">
+              <button type="button" onClick={() => changeQty(quantity - 1)}
+                disabled={quantity <= 1} aria-label="−"><Minus size={20} /></button>
+              <span className="gt-qty-value" aria-live="polite">{quantity}</span>
+              <button type="button" onClick={() => changeQty(quantity + 1)}
+                disabled={quantity >= maxQty} aria-label="+"><Plus size={20} /></button>
+            </div>
+            {quantity >= maxQty && available <= MAX_PER_ORDER && (
+              <span className="gt-qty-note">{t.seatsLeft(available)}</span>
+            )}
           </div>
-          {price != null && price > 0 && (
-            <div className="promo-slot">
-              <PromoCodeField
-                lang={lang}
-                onApplied={setPromo}
-                validate={(code) => guestTicketPromoPreview(event.id, { code, email: form.email.trim(), lang_pref: lang })}
-              />
+
+          <div className="gt-total">
+            <span className="gt-total-label">{t.total}</span>
+            <span className="gt-total-value">
+              {promo && <s className="gt-total-old">֏{fullTotal.toLocaleString()}</s>}
+              ֏{total.toLocaleString()}
+            </span>
+            {quantity > 1 && <span className="gt-total-each">{quantity} × ֏{unit.toLocaleString()} {t.each}</span>}
+          </div>
+
+          <label className="gt-field">
+            <span>{t.name}</span>
+            <input value={form.full_name} onChange={set('full_name')} autoComplete="name" />
+          </label>
+          <label className="gt-field">
+            <span>{t.email}</span>
+            <input type="email" value={form.email} onChange={set('email')} autoComplete="email" inputMode="email" />
+          </label>
+          <label className="gt-field">
+            <span>{t.phone}</span>
+            <input value={form.phone} onChange={set('phone')} autoComplete="tel" inputMode="tel" />
+          </label>
+
+          <div className="promo-slot">
+            <PromoCodeField
+              lang={lang}
+              showAmount={false}
+              onApplied={setPromo}
+              validate={(code) => preview(code, quantity)}
+            />
+          </div>
+
+          {/* The one safeguard that replaced the emailed code: the address is
+              repeated, large, right where she is about to pay. */}
+          {form.email.trim() && (
+            <div className="gt-confirm">
+              <span className="gt-confirm-label">{t.ticketTo}</span>
+              <strong className="gt-confirm-email">{form.email.trim()}</strong>
+              <span className="gt-confirm-hint">{t.checkEmail}</span>
             </div>
           )}
-          {error && <p style={styles.error}>{error}</p>}
-          <div style={styles.actions}>
-            <button type="submit" style={styles.primary} disabled={busy}>
-              {busy ? t.sending : <>{t.continue} <ArrowRight size={14} /></>}
-            </button>
-            {onCancel && <button type="button" style={styles.ghost} onClick={onCancel}>×</button>}
-          </div>
-        </form>
-      )}
 
-      {step === 'code' && (
-        <form onSubmit={submitCode} style={styles.form}>
-          <div style={styles.codeHead}>
-            <Mail size={15} />
-            <div>
-              <div style={styles.heading}>{t.codeHeading}</div>
-              <div style={styles.sub}>{t.codeSub(form.email)}</div>
-            </div>
-          </div>
-          <label style={{ ...styles.field, maxWidth: 200 }}>
-            <span style={styles.label}>{t.code}</span>
-            <input
-              style={{ ...styles.input, letterSpacing: '0.4em', fontSize: 18, textAlign: 'center' }}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-            />
-          </label>
-          {error && <p style={styles.error}>{error}</p>}
-          <p style={styles.note}>{isFree ? t.freeNote : t.payNote}</p>
-          <div style={styles.actions}>
-            <button type="submit" style={styles.primary} disabled={busy || code.length < 6}>
-              {busy ? t.verifying : (isFree ? t.verifyFree : t.verify)}
-            </button>
-            <button type="button" style={styles.ghost} onClick={resend} disabled={cooldown > 0}>
-              {cooldown > 0 ? t.resendIn(cooldown) : t.resend}
-            </button>
-            <button type="button" style={styles.ghost} onClick={() => { setStep('details'); setCode(''); setError('') }}>
-              {t.back}
-            </button>
-          </div>
+          {error && <p className="gt-error">{error}</p>}
+
+          <button type="submit" className="gt-pay" disabled={busy}>
+            {busy ? t.sending : <>{isFree ? t.payFree : t.pay} <ArrowRight size={18} /></>}
+          </button>
+
+          <p className="gt-note">
+            {isFree ? t.freeNote : t.payNote}
+            {quantity > 1 && ` ${t.oneQr(quantity)}`}
+          </p>
         </form>
-      )}
-    </div>
+      </div>
+    </div>,
+    document.body,
   )
-}
-
-const styles = {
-  box: { border: '1px solid #EFE1C8', background: '#FBF6EC', borderRadius: 14, padding: '18px 20px', marginTop: 20 },
-  head: { display: 'flex', alignItems: 'flex-start', gap: 10, color: '#7E3434', marginBottom: 14, flexWrap: 'wrap' },
-  codeHead: { display: 'flex', alignItems: 'flex-start', gap: 10, color: '#7E3434', marginBottom: 4 },
-  heading: { fontWeight: 700, fontSize: 15, color: '#2c1a1a' },
-  sub: { fontSize: 13, color: '#786050', marginTop: 2, lineHeight: 1.5 },
-  price: { marginLeft: 'auto', textAlign: 'right' },
-  priceLabel: { display: 'block', fontSize: 11, color: '#A99B8A', textTransform: 'uppercase', letterSpacing: '.06em' },
-  priceValue: { fontSize: 20, fontWeight: 700, color: '#2c1a1a' },
-  priceOld: { color: '#A99B8A', fontSize: 14, fontWeight: 400, marginRight: 8 },
-  form: { display: 'flex', flexDirection: 'column', gap: 12 },
-  row: { display: 'flex', gap: 12, flexWrap: 'wrap' },
-  field: { display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 160px' },
-  label: { fontSize: 12, color: '#786050' },
-  input: {
-    padding: '9px 12px', borderRadius: 9, border: '1px solid #E4D8C5',
-    background: '#fff', fontSize: 14, fontFamily: 'inherit', color: '#2c1a1a', outline: 'none',
-  },
-  actions: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' },
-  primary: {
-    display: 'inline-flex', alignItems: 'center', gap: 6,
-    background: '#7E3434', color: '#fff', border: 0, borderRadius: 999,
-    padding: '10px 22px', fontSize: 14, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
-  },
-  ghost: {
-    background: 'none', border: 0, color: '#7E3434', fontSize: 13,
-    cursor: 'pointer', fontFamily: 'inherit', padding: '6px 4px',
-  },
-  error: { color: '#7E3434', fontSize: 13, margin: 0 },
-  note: { color: '#A99B8A', fontSize: 12, margin: 0 },
 }

@@ -403,6 +403,10 @@ class AttendeeOut(BaseModel):
     email: Optional[str] = None
     membership_status: str
     checked_in: bool = False
+    # Seats on this line. Always 1 for a member RSVP; a one-time order can
+    # hold several, and the door list has to show it or the person scanning
+    # lets one person in and turns the other two away.
+    seats: int = 1
     model_config = {"from_attributes": False}
 
 
@@ -432,6 +436,7 @@ def event_attendees(event_id: int, db: Session = Depends(get_db), _: User = Depe
         result.append(AttendeeOut(
             id=t.id, source="guest", full_name=t.full_name, email=t.email,
             membership_status="one-timer", checked_in=t.checked_in,
+            seats=t.quantity or 1,
         ))
     return result
 

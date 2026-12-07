@@ -23,6 +23,15 @@ class GuestTicket(Base):
     full_name = Column(String, nullable=False)
     email = Column(String, nullable=False, index=True)
     phone = Column(String(32), nullable=True)
+
+    # Seats bought in this one purchase. The row is an ORDER, not a seat:
+    # one payment, one confirmation email, one check-in QR that admits this
+    # many people. Every seat count sums this rather than counting rows
+    # (events.py::_paid_guest_count) — miss that and a party of four reads
+    # as one seat and the event oversells.
+    quantity = Column(Integer, nullable=False, default=1, server_default='1')
+
+    # Total for the whole order (unit price x quantity, less any promo).
     amount = Column(Numeric(12, 2), nullable=False)
     currency = Column(String(3), nullable=False, default="051")
     order_id = Column(Integer, unique=True, index=True, nullable=True)

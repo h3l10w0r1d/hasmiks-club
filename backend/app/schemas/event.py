@@ -86,6 +86,9 @@ class GuestCheckoutIn(BaseModel):
     email: str
     phone: Optional[str] = None
     lang_pref: Optional[str] = "en"
+    # Seats in this one order. Capped server-side against the seats actually
+    # left and MAX_TICKETS_PER_ORDER, so a hand-sent 500 is refused.
+    quantity: int = 1
     # Optional discount code, read at /start only — the price is fixed on the
     # ticket row there and re-validated (never re-read) at checkout.
     promo_code: Optional[str] = None
@@ -95,6 +98,9 @@ class TicketPromoPreviewIn(BaseModel):
     code: str
     email: Optional[str] = None  # for the per-person limit, when already typed
     lang_pref: Optional[str] = "en"
+    # Quoted for the whole order, so a fixed-amount code is shown coming off
+    # the order once rather than off each seat.
+    quantity: int = 1
 
 
 class TicketPromoPreviewOut(BaseModel):
@@ -106,13 +112,10 @@ class TicketPromoPreviewOut(BaseModel):
     discount_amount: Optional[float] = None
 
 
-class GuestVerifyIn(BaseModel):
-    code: str
-
-
 class MemberGuestTicketIn(BaseModel):
     lang_pref: Optional[str] = "en"
     promo_code: Optional[str] = None
+    quantity: int = 1
 
 
 class GuestCheckoutStartOut(BaseModel):
@@ -127,6 +130,7 @@ class GuestTicketOut(BaseModel):
     full_name: str
     email: str
     phone: Optional[str] = None
+    quantity: int = 1
     amount: Decimal
     status: str
     email_verified: bool = False

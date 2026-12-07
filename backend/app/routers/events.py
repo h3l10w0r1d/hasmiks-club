@@ -16,7 +16,7 @@ from app.models.user import User
 from app.models.guest_ticket import GuestTicket
 from app.schemas.event import (
     EventCreate, EventOut, RSVPOut, PublicEventOut,
-    GuestCheckoutIn, GuestVerifyIn, GuestCheckoutStartOut, GuestTicketOut, MemberGuestTicketIn,
+    GuestCheckoutIn, GuestCheckoutStartOut, GuestTicketOut, MemberGuestTicketIn,
     TicketPromoPreviewIn, TicketPromoPreviewOut,
 )
 from app.core import promo as promo_core
@@ -37,7 +37,9 @@ LANG_MAP = {"en": "en", "hy": "am", "ru": "ru"}
 
 
 def _paid_guest_count(event: Event) -> int:
-    return sum(1 for g in event.guest_tickets if g.status in ameriabank.PAID_STATUSES)
+    """Seats taken by one-time tickets. Sums `quantity`, because one row is
+    an order that may hold several seats, not a single seat."""
+    return sum((g.quantity or 1) for g in event.guest_tickets if g.status in ameriabank.PAID_STATUSES)
 
 
 # SUPERSEDED — RSVP eligibility used to be a monthly cap keyed by
@@ -356,18 +358,13 @@ def self_checkin(
 
 # ── one-time guest tickets (no account required) ───────────────────────────────
 
-CODE_EXPIRY_MINUTES = 10
-RESEND_COOLDOWN_SECONDS = 60
-MAX_VERIFICATION_ATTEMPTS = 5
+MAX_TICKETS_PER_ORDER = 10
 
 
-def _gen_code() -> str:
-    return f"{secrets.randbelow(1_000_000):06d}"
-
-
-def _validate_event_ticket_available(db: Session, event_id: int) -> Event:
+def _validate_event_ticket_available(db: Session, event_id: int, quantity: int = 1) -> Event:
     """Guardrails shared by both the anonymous-guest and logged-in-member
-    one-time-ticket flows: does this event, does it still sell them."""
+    one-time-ticket flows: does this event sell tickets, and are there
+    `quantity` seats left for this buyer."""
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -375,21 +372,34 @@ def _validate_event_ticket_available(db: Session, event_id: int) -> Event:
         raise HTTPException(status_code=400, detail="This event doesn't offer one-time tickets — membership required")
     if event.event_date < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="This event has already happened")
+
+    if quantity < 1 or quantity > MAX_TICKETS_PER_ORDER:
+        raise HTTPException(status_code=422, detail=f"Choose between 1 and {MAX_TICKETS_PER_ORDER} tickets.")
+
     guest_seats_taken = _paid_guest_count(event)
-    seats_taken = len(event.rsvps) + guest_seats_taken
-    if seats_taken >= event.max_seats:
+    seats_left = event.max_seats - (len(event.rsvps) + guest_seats_taken)
+    if seats_left <= 0:
         raise HTTPException(status_code=409, detail="This event is fully booked")
-    if event.max_guest_tickets is not None and guest_seats_taken >= event.max_guest_tickets:
-        raise HTTPException(status_code=409, detail="All one-time tickets for this event are sold out")
+    if event.max_guest_tickets is not None:
+        seats_left = min(seats_left, event.max_guest_tickets - guest_seats_taken)
+        if seats_left <= 0:
+            raise HTTPException(status_code=409, detail="All one-time tickets for this event are sold out")
+    # Checked against the whole order, not one seat: a party of four must not
+    # squeeze into the last two places.
+    if quantity > seats_left:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Only {seats_left} seat{'s' if seats_left != 1 else ''} left — please choose fewer tickets.",
+        )
     return event
 
 
-def _validate_guest_checkout_request(db: Session, event_id: int, email: str) -> Event:
+def _validate_guest_checkout_request(db: Session, event_id: int, email: str, quantity: int = 1) -> Event:
     """Anonymous-guest flow only: also blocks emails that already have an
     account, since those people should use the member checkout instead (see
     /guest-ticket/member-checkout) — an account-holder identity shouldn't be
     self-declared through the unauthenticated guest form."""
-    event = _validate_event_ticket_available(db, event_id)
+    event = _validate_event_ticket_available(db, event_id, quantity)
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(
             status_code=409,
@@ -398,25 +408,32 @@ def _validate_guest_checkout_request(db: Session, event_id: int, email: str) -> 
     return event
 
 
-def _reject_duplicate_paid_ticket(db: Session, event_id: int, email: str, full_name: str) -> None:
-    """Same email + same name buying the same one-off event twice almost
-    always means an accidental double-charge (double-click, retried after a
-    slow redirect) rather than a real second attendee — a genuine plus-one
-    just uses their own name, which this doesn't touch."""
-    existing = (
+GUEST_DOUBLE_SUBMIT_SECONDS = 60
+
+
+def _reject_double_submit(db: Session, event_id: int, email: str) -> None:
+    """Guards an accidental double-charge (double-click, a retry after a slow
+    redirect) without standing in the way of a real second purchase.
+
+    This replaces an older rule that refused any second ticket under the same
+    name: buying several seats is now the normal case, so only a repeat
+    within a minute of an unfinished attempt is treated as a mistake.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=GUEST_DOUBLE_SUBMIT_SECONDS)
+    in_flight = (
         db.query(GuestTicket)
         .filter(
             GuestTicket.event_id == event_id,
             GuestTicket.email == email,
-            func.lower(GuestTicket.full_name) == full_name.strip().lower(),
-            GuestTicket.status.in_(ameriabank.PAID_STATUSES),
+            GuestTicket.status == "started",
+            GuestTicket.created_at >= cutoff,
         )
         .first()
     )
-    if existing:
+    if in_flight:
         raise HTTPException(
             status_code=409,
-            detail="You already have a paid ticket for this event under this name. Buying for someone else? Use their name instead.",
+            detail="A purchase for this event is already in progress — please wait a moment.",
         )
 
 
@@ -426,10 +443,14 @@ def _reject_duplicate_paid_ticket(db: Session, event_id: int, email: str, full_n
 # only burned once the ticket is actually paid (or issued free).
 
 def _price_ticket(db: Session, event: Event, code: str | None, *, email: str | None = None,
-                  user_id: int | None = None, lang: str | None = "en") -> tuple[PromoCode | None, Decimal, Decimal]:
-    """(promo or None, amount to charge, discount). Raises a 400 with a
-    message fit to show the buyer when the code can't be used."""
-    price = Decimal(str(event.ticket_price))
+                  user_id: int | None = None, lang: str | None = "en",
+                  quantity: int = 1) -> tuple[PromoCode | None, Decimal, Decimal]:
+    """(promo or None, amount to charge, discount) for the WHOLE order.
+
+    The promo is evaluated against the order total, not the unit price, so a
+    fixed "5000 off" comes off the order once rather than off every seat,
+    and a percentage scales by itself."""
+    price = Decimal(str(event.ticket_price)) * quantity
     if not code or not code.strip():
         return None, price, Decimal("0")
     try:
@@ -448,7 +469,8 @@ def _price_ticket(db: Session, event: Event, code: str | None, *, email: str | N
 
 def _apply_promo_to_ticket(db: Session, ticket: GuestTicket, event: Event, code: str | None, *,
                            user_id: int | None = None, lang: str | None = "en") -> None:
-    promo, amount, discount = _price_ticket(db, event, code, email=ticket.email, user_id=user_id, lang=lang)
+    promo, amount, discount = _price_ticket(db, event, code, email=ticket.email, user_id=user_id,
+                                            lang=lang, quantity=ticket.quantity or 1)
     ticket.amount = amount
     ticket.discount_amount = discount
     ticket.promo_code_id = promo.id if promo else None
@@ -492,11 +514,12 @@ def _deliver_paid_ticket(db: Session, ticket: GuestTicket, event: Event | None) 
             ticket.email, ticket.full_name, event.title,
             format_for_email(event), event.location,
             checkin_payload=f"HC-GT:{ticket.id}:{ticket.checkin_token}",
+            quantity=ticket.quantity or 1,
         )
     _finalize_ticket_promo(db, ticket)
     mailer.track_event_async(ticket.email, "guest_ticket_purchased", {
         "event_title": event.title if event else None, "amount": float(ticket.amount),
-        "promo_code": ticket.promo_code,
+        "promo_code": ticket.promo_code, "quantity": ticket.quantity or 1,
     })
     parts = ticket.full_name.split(" ", 1)
     mailer.sync_contact_async(ticket.email, {
@@ -528,104 +551,70 @@ def preview_ticket_promo(event_id: int, body: TicketPromoPreviewIn, db: Session 
     event = _validate_event_ticket_available(db, event_id)
     try:
         promo, amount, discount = _price_ticket(
-            db, event, body.code, email=(body.email or "").strip().lower() or None, lang=body.lang_pref,
+            db, event, body.code, email=(body.email or "").strip().lower() or None, lang=body.lang_pref, quantity=max(1, int(body.quantity or 1)),
         )
     except HTTPException as exc:
         return TicketPromoPreviewOut(valid=False, message=exc.detail)
+    # Order totals, not unit prices, so the struck-through figure beside the
+    # new one is the same thing the buyer is about to pay for.
+    qty = max(1, int(body.quantity or 1))
     return TicketPromoPreviewOut(
         valid=True, code=promo.code if promo else None,
-        original_price=float(event.ticket_price), final_price=float(amount), discount_amount=float(discount),
+        original_price=float(Decimal(str(event.ticket_price)) * qty),
+        final_price=float(amount), discount_amount=float(discount),
     )
 
 
 @router.post("/{event_id}/guest-ticket/start", response_model=GuestCheckoutStartOut, status_code=status.HTTP_201_CREATED)
 def guest_ticket_start(event_id: int, payload: GuestCheckoutIn, db: Session = Depends(get_db)):
-    """Step 1 of 3: collect name+email+phone, email a 6-digit code. Nothing is
-    charged yet — a typo'd email would otherwise mean a paid ticket that's
-    unreachable, so ownership is confirmed before any payment starts."""
+    """Open an order: name, email, phone, how many seats, any promo code.
+
+    There is no emailed confirmation code — the buyer goes straight on to
+    payment from here. That was a deliberate trade: the code protected
+    against a mistyped address (the ticket is delivered by email, so a typo
+    means a paid ticket nobody receives), but it cost a whole extra screen,
+    which is the step this audience abandons. The address is instead shown
+    back to the buyer beside the pay button so a typo is visible before any
+    money moves.
+    """
     email = payload.email.strip().lower()
     phone = (payload.phone or "").strip()
     if not phone:
         raise HTTPException(status_code=400, detail="Phone number is required")
-    event = _validate_guest_checkout_request(db, event_id, email)
-    _reject_duplicate_paid_ticket(db, event_id, email, payload.full_name)
+    quantity = max(1, int(payload.quantity or 1))
+    event = _validate_guest_checkout_request(db, event_id, email, quantity)
+    _reject_double_submit(db, event_id, email)
 
     ticket = GuestTicket(
         event_id=event.id, full_name=payload.full_name, email=email, phone=phone,
-        amount=event.ticket_price, currency=settings.AMERIABANK_CURRENCY, status="unverified",
-        verification_code=_gen_code(), verification_sent_at=datetime.now(timezone.utc),
+        quantity=quantity,
+        amount=event.ticket_price, currency=settings.AMERIABANK_CURRENCY, status="started",
+        # Kept true so the admin list and the older queries that read this
+        # column still make sense; nothing gates on it any more.
+        email_verified=True,
     )
-    # Rejects an unusable code here, before any email goes out.
+    # Rejects an unusable code here, before the buyer reaches the bank.
     _apply_promo_to_ticket(db, ticket, event, payload.promo_code, lang=payload.lang_pref)
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
 
-    mailer.send_guest_verification_code(ticket.email, ticket.full_name, ticket.verification_code, event.title)
-    return GuestCheckoutStartOut(ticket_id=ticket.id, resend_available_in=RESEND_COOLDOWN_SECONDS)
-
-
-@router.post("/{event_id}/guest-ticket/{ticket_id}/resend-code", response_model=GuestCheckoutStartOut)
-def guest_ticket_resend_code(event_id: int, ticket_id: int, db: Session = Depends(get_db)):
-    ticket = db.query(GuestTicket).filter(GuestTicket.id == ticket_id, GuestTicket.event_id == event_id).first()
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-    if ticket.email_verified:
-        raise HTTPException(status_code=400, detail="Already verified")
-    elapsed = (datetime.now(timezone.utc) - ticket.verification_sent_at.replace(tzinfo=timezone.utc)).total_seconds()
-    if elapsed < RESEND_COOLDOWN_SECONDS:
-        raise HTTPException(status_code=429, detail=f"Please wait {int(RESEND_COOLDOWN_SECONDS - elapsed)}s before requesting another code")
-
-    event = db.query(Event).filter(Event.id == event_id).first()
-    ticket.verification_code = _gen_code()
-    ticket.verification_sent_at = datetime.now(timezone.utc)
-    ticket.verification_attempts = 0
-    db.commit()
-    mailer.send_guest_verification_code(ticket.email, ticket.full_name, ticket.verification_code, event.title if event else "your event")
-    return GuestCheckoutStartOut(ticket_id=ticket.id, resend_available_in=RESEND_COOLDOWN_SECONDS)
-
-
-@router.post("/{event_id}/guest-ticket/{ticket_id}/verify")
-def guest_ticket_verify(event_id: int, ticket_id: int, payload: GuestVerifyIn, db: Session = Depends(get_db)):
-    """Step 2 of 3: check the code. Locks after too many wrong guesses,
-    forcing a fresh resend rather than allowing a brute-force loop."""
-    ticket = db.query(GuestTicket).filter(GuestTicket.id == ticket_id, GuestTicket.event_id == event_id).first()
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-    if ticket.email_verified:
-        return {"verified": True}
-    if ticket.verification_attempts >= MAX_VERIFICATION_ATTEMPTS:
-        raise HTTPException(status_code=429, detail="Too many incorrect attempts — request a new code")
-    expires_at = ticket.verification_sent_at.replace(tzinfo=timezone.utc) + timedelta(minutes=CODE_EXPIRY_MINUTES)
-    if datetime.now(timezone.utc) > expires_at:
-        raise HTTPException(status_code=400, detail="This code has expired — request a new one")
-    if payload.code.strip() != ticket.verification_code:
-        ticket.verification_attempts += 1
-        db.commit()
-        remaining = MAX_VERIFICATION_ATTEMPTS - ticket.verification_attempts
-        raise HTTPException(status_code=400, detail=f"Incorrect code — {remaining} attempt{'s' if remaining != 1 else ''} left")
-
-    ticket.email_verified = True
-    ticket.status = "started"
-    db.commit()
-    return {"verified": True}
+    return GuestCheckoutStartOut(ticket_id=ticket.id, resend_available_in=0)
 
 
 @router.post("/{event_id}/guest-ticket/{ticket_id}/checkout")
 def guest_ticket_checkout(event_id: int, ticket_id: int, payload: GuestCheckoutIn, db: Session = Depends(get_db)):
-    """Step 3 of 3: email is confirmed — actually start the Ameriabank
-    payment. Seats are re-checked here since time has passed since step 1."""
+    """Start the Ameriabank payment for an order opened by /start. Seats and
+    the promo code are re-checked here, since time has passed and the event
+    may have filled up in between."""
     ticket = db.query(GuestTicket).filter(GuestTicket.id == ticket_id, GuestTicket.event_id == event_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    if not ticket.email_verified:
-        raise HTTPException(status_code=403, detail="Please verify your email first")
     if ticket.status in ameriabank.PAID_STATUSES:
         # Double-submit of an already-issued ticket (e.g. a free one).
         return {"url": f"{settings.AMERIABANK_GUEST_SUCCESS_URL}?ticket=success"}
 
-    event = _validate_guest_checkout_request(db, event_id, ticket.email)
-    _reject_duplicate_paid_ticket(db, event_id, ticket.email, ticket.full_name)
+    event = _validate_guest_checkout_request(db, event_id, ticket.email, ticket.quantity or 1)
     _recheck_ticket_promo(db, ticket, event, lang=payload.lang_pref)
 
     if Decimal(str(ticket.amount)) <= 0:
@@ -686,15 +675,16 @@ def member_guest_ticket_checkout(
     """Subscribing isn't mandatory just because someone has an account — a
     logged-in member without an active membership can still buy a one-time
     ticket to events that offer one, the same as an anonymous guest would.
-    Skips email verification since the account's email is already trusted,
-    and skips the account-conflict check the anonymous flow has (this *is*
-    the account)."""
-    event = _validate_event_ticket_available(db, event_id)
-    _reject_duplicate_paid_ticket(db, event_id, current_user.email, current_user.full_name)
+    Skips the account-conflict check the anonymous flow has (this *is* the
+    account)."""
+    quantity = max(1, int(payload.quantity or 1))
+    event = _validate_event_ticket_available(db, event_id, quantity)
+    _reject_double_submit(db, event_id, current_user.email)
 
     ticket = GuestTicket(
         event_id=event.id, full_name=current_user.full_name, email=current_user.email,
         phone=current_user.whatsapp or current_user.phone,
+        quantity=quantity,
         amount=event.ticket_price, currency=settings.AMERIABANK_CURRENCY, status="started",
         email_verified=True,
     )

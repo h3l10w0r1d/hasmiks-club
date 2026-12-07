@@ -8,6 +8,7 @@ import { getPublicEvents, getEvents, rsvp, cancelRsvp } from '../api/events'
 import { cldOptimize } from '../utils/cloudinary'
 import { stripHtml } from '../utils/sanitizeHtml'
 import { formatInZone } from '../utils/datetime'
+import GuestTicketCheckout from '../components/GuestTicketCheckout'
 import { getMe } from '../api/members'
 import GlobalHeader from '../components/GlobalHeader'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -112,6 +113,7 @@ export default function EventsPage({ lang = 'en' }) {
   const [busy, setBusy] = useState({})          // { [eventId]: true } during RSVP calls
   const [toast, setToast] = useState(null)       // { msg, type }
   const [confirmCancel, setConfirmCancel] = useState(null) // event to confirm-cancel, or null
+  const [buyingEvent, setBuyingEvent] = useState(null)   // event whose ticket popup is open
 
   const showToast = useCallback((msg, type = 'success') => {
     setToast({ msg, type })
@@ -156,7 +158,9 @@ export default function EventsPage({ lang = 'en' }) {
     const canBuyTicket = ev.access_mode === 'one_time' || ev.access_mode === 'both'
     const canUseCredit = ev.access_mode !== 'one_time'
     if (canBuyTicket && (!user || user.membership_status !== 'active' || !canUseCredit)) {
-      navigate(`/events/${ev.id}`)
+      // Opens the popup right here. It used to push through to the detail
+      // page, where the form was below the fold and people lost the thread.
+      setBuyingEvent(ev)
       return
     }
     // Not logged in on a members-only event → registration.
@@ -295,6 +299,18 @@ export default function EventsPage({ lang = 'en' }) {
                   <span style={{ color: '#ddd' }}>·</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><CalendarDays size={13} /> {formatDate(ev.event_date, lang, ev.timezone)}</span>
                 </div>
+                {/* Buy, right under the date — the card's other button is
+                    below the description and the "read more" link. */}
+                {(ev.access_mode === 'one_time' || ev.access_mode === 'both') && !ev.guest_tickets_full && (
+                  <div style={styles.buyUnderDate} onClick={(e) => e.stopPropagation()}>
+                    <button type="button" style={styles.btnPrimary} onClick={() => setBuyingEvent(ev)}>
+                      {t.buyTicket}
+                    </button>
+                    {ev.ticket_price != null && (
+                      <span style={styles.buyPrice}>֏{Number(ev.ticket_price).toLocaleString()}</span>
+                    )}
+                  </div>
+                )}
                 {desc && <p style={styles.desc}>{desc}</p>}
                 <Link to={`/events/${ev.id}`} style={styles.readMore} onClick={e => e.stopPropagation()}>{t.readMore}</Link>
 
@@ -328,6 +344,14 @@ export default function EventsPage({ lang = 'en' }) {
         }}>
           {toast.msg}
         </div>
+      )}
+
+      {buyingEvent && (
+        <GuestTicketCheckout
+          event={buyingEvent}
+          lang={lang}
+          onCancel={() => setBuyingEvent(null)}
+        />
       )}
 
       {confirmCancel && (
@@ -440,6 +464,8 @@ const styles = {
     borderTop: '1px solid #f5ecee',
     flexWrap: 'wrap',
   },
+  buyUnderDate: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 12, marginBottom: 2 },
+  buyPrice: { fontSize: 15, fontWeight: 600, color: '#2c1a1a' },
   hint: {
     fontSize: 14,
     color: '#786050',

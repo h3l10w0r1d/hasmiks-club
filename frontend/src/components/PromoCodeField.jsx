@@ -17,7 +17,11 @@ import { previewPromo } from '../api/packages'
  * remounts it on selection change, and clear their own applied-promo state in
  * the same handler that changes the selection.
  */
-export default function PromoCodeField({ packageKey, lang = 'en', onApplied, validate }) {
+/* `showAmount={false}` prints just the code in the applied badge, for callers
+ * whose total can change after the code is applied (the ticket quantity
+ * picker): the caller shows the money itself, so a figure quoted here can
+ * never go stale behind it. */
+export default function PromoCodeField({ packageKey, lang = 'en', onApplied, validate, showAmount = true }) {
   const hy = lang === 'hy'
   const [open, setOpen] = useState(false)
   const [code, setCode] = useState('')
@@ -80,11 +84,13 @@ export default function PromoCodeField({ packageKey, lang = 'en', onApplied, val
     return (
       <div className="promo-applied">
         <span className="promo-applied-badge"><Check size={13} /> {applied.code}</span>
-        <span className="promo-applied-detail">
-          {applied.discount_amount > 0 && `−֏${Number(applied.discount_amount).toLocaleString()}`}
-          {applied.discount_amount > 0 && applied.bonus_credits > 0 && ' · '}
-          {applied.bonus_credits > 0 && t.bonus(applied.bonus_credits)}
-        </span>
+        {showAmount && (
+          <span className="promo-applied-detail">
+            {applied.discount_amount > 0 && `−֏${Number(applied.discount_amount).toLocaleString()}`}
+            {applied.discount_amount > 0 && applied.bonus_credits > 0 && ' · '}
+            {applied.bonus_credits > 0 && t.bonus(applied.bonus_credits)}
+          </span>
+        )}
         <button type="button" className="promo-clear" onClick={clear} title={t.remove}><X size={13} /></button>
       </div>
     )
