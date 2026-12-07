@@ -112,6 +112,12 @@ class TicketPromoPreviewOut(BaseModel):
     discount_amount: Optional[float] = None
 
 
+# TEMPORARY: still used by the previously deployed frontend. Remove with the
+# compatibility block in routers/events.py.
+class GuestVerifyIn(BaseModel):
+    code: str
+
+
 class MemberGuestTicketIn(BaseModel):
     lang_pref: Optional[str] = "en"
     promo_code: Optional[str] = None

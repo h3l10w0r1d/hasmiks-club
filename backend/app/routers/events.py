@@ -16,7 +16,7 @@ from app.models.user import User
 from app.models.guest_ticket import GuestTicket
 from app.schemas.event import (
     EventCreate, EventOut, RSVPOut, PublicEventOut,
-    GuestCheckoutIn, GuestCheckoutStartOut, GuestTicketOut, MemberGuestTicketIn,
+    GuestCheckoutIn, GuestVerifyIn, GuestCheckoutStartOut, GuestTicketOut, MemberGuestTicketIn,
     TicketPromoPreviewIn, TicketPromoPreviewOut,
 )
 from app.core import promo as promo_core
@@ -358,6 +358,20 @@ def self_checkin(
 
 # ── one-time guest tickets (no account required) ───────────────────────────────
 
+# ── TEMPORARY: compatibility with the previously deployed frontend ──────────
+# The backend shipped ahead of the frontend, and the old bundle still walks
+# the emailed-code path. Without these the live site dead-ends on a "check
+# your email" screen for a code that is never sent. The new UI never calls
+# any of it. Delete all three once the new frontend is live everywhere.
+CODE_EXPIRY_MINUTES = 10
+RESEND_COOLDOWN_SECONDS = 60
+MAX_VERIFICATION_ATTEMPTS = 5
+
+
+def _gen_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
 MAX_TICKETS_PER_ORDER = 10
 
 
@@ -589,9 +603,12 @@ def guest_ticket_start(event_id: int, payload: GuestCheckoutIn, db: Session = De
         event_id=event.id, full_name=payload.full_name, email=email, phone=phone,
         quantity=quantity,
         amount=event.ticket_price, currency=settings.AMERIABANK_CURRENCY, status="started",
-        # Kept true so the admin list and the older queries that read this
-        # column still make sense; nothing gates on it any more.
+        # Nothing gates on this any more. It stays true so the new UI, which
+        # never verifies, can check out immediately.
         email_verified=True,
+        # TEMPORARY, with the block above: the old frontend shows a code
+        # screen, so a code still has to exist and be sent for those clients.
+        verification_code=_gen_code(), verification_sent_at=datetime.now(timezone.utc),
     )
     # Rejects an unusable code here, before the buyer reaches the bank.
     _apply_promo_to_ticket(db, ticket, event, payload.promo_code, lang=payload.lang_pref)
@@ -599,7 +616,55 @@ def guest_ticket_start(event_id: int, payload: GuestCheckoutIn, db: Session = De
     db.commit()
     db.refresh(ticket)
 
-    return GuestCheckoutStartOut(ticket_id=ticket.id, resend_available_in=0)
+    # TEMPORARY (see the compatibility block above).
+    mailer.send_guest_verification_code(ticket.email, ticket.full_name, ticket.verification_code, event.title)
+    return GuestCheckoutStartOut(ticket_id=ticket.id, resend_available_in=RESEND_COOLDOWN_SECONDS)
+
+
+@router.post("/{event_id}/guest-ticket/{ticket_id}/resend-code", response_model=GuestCheckoutStartOut)
+def guest_ticket_resend_code(event_id: int, ticket_id: int, db: Session = Depends(get_db)):
+    ticket = db.query(GuestTicket).filter(GuestTicket.id == ticket_id, GuestTicket.event_id == event_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    if ticket.email_verified:
+        raise HTTPException(status_code=400, detail="Already verified")
+    elapsed = (datetime.now(timezone.utc) - ticket.verification_sent_at.replace(tzinfo=timezone.utc)).total_seconds()
+    if elapsed < RESEND_COOLDOWN_SECONDS:
+        raise HTTPException(status_code=429, detail=f"Please wait {int(RESEND_COOLDOWN_SECONDS - elapsed)}s before requesting another code")
+
+    event = db.query(Event).filter(Event.id == event_id).first()
+    ticket.verification_code = _gen_code()
+    ticket.verification_sent_at = datetime.now(timezone.utc)
+    ticket.verification_attempts = 0
+    db.commit()
+    mailer.send_guest_verification_code(ticket.email, ticket.full_name, ticket.verification_code, event.title if event else "your event")
+    return GuestCheckoutStartOut(ticket_id=ticket.id, resend_available_in=RESEND_COOLDOWN_SECONDS)
+
+
+@router.post("/{event_id}/guest-ticket/{ticket_id}/verify")
+def guest_ticket_verify(event_id: int, ticket_id: int, payload: GuestVerifyIn, db: Session = Depends(get_db)):
+    """Step 2 of 3: check the code. Locks after too many wrong guesses,
+    forcing a fresh resend rather than allowing a brute-force loop."""
+    ticket = db.query(GuestTicket).filter(GuestTicket.id == ticket_id, GuestTicket.event_id == event_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    if ticket.email_verified:
+        return {"verified": True}
+    if ticket.verification_attempts >= MAX_VERIFICATION_ATTEMPTS:
+        raise HTTPException(status_code=429, detail="Too many incorrect attempts — request a new code")
+    expires_at = ticket.verification_sent_at.replace(tzinfo=timezone.utc) + timedelta(minutes=CODE_EXPIRY_MINUTES)
+    if datetime.now(timezone.utc) > expires_at:
+        raise HTTPException(status_code=400, detail="This code has expired — request a new one")
+    if payload.code.strip() != ticket.verification_code:
+        ticket.verification_attempts += 1
+        db.commit()
+        remaining = MAX_VERIFICATION_ATTEMPTS - ticket.verification_attempts
+        raise HTTPException(status_code=400, detail=f"Incorrect code — {remaining} attempt{'s' if remaining != 1 else ''} left")
+
+    ticket.email_verified = True
+    ticket.status = "started"
+    db.commit()
+    return {"verified": True}
 
 
 @router.post("/{event_id}/guest-ticket/{ticket_id}/checkout")
