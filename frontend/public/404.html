@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  Its presence is the point: with a top-level 404.html, Cloudflare Pages stops
+  answering EVERY missing path with index.html + 200. That "SPA fallback" used
+  to hand the HTML page back for a missing /assets/*.js, browsers and the
+  service worker cached it under the script's name, and the app never started
+  (dead buttons) for that visitor. Real app routes are still served the shell
+  by functions/_middleware.js; only genuinely missing files land here.
+-->
+<html lang="hy">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Hasmik's Club</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+             font-family: Jost, 'Noto Sans Armenian', sans-serif; background: #FAF6F2; color: #221C16; text-align: center; }
+      a { display: inline-block; margin-top: 16px; background: #7E3434; color: #fff; text-decoration: none;
+          padding: 12px 28px; border-radius: 999px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <p>Էջը չի գտնվել · Page not found</p>
+      <a href="/">Hasmik's Club</a>
+    </div>
+  </body>
+</html>

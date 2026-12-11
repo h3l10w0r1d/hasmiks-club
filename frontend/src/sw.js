@@ -1,4 +1,4 @@
-import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching'
+import { addPlugins, cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching'
 import { registerRoute } from 'workbox-routing'
 import { NetworkFirst, CacheFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
@@ -6,6 +6,21 @@ import { ExpirationPlugin } from 'workbox-expiration'
 self.skipWaiting()
 self.clients.claim()
 cleanupOutdatedCaches()
+
+// Never store an HTML page under a non-HTML URL (a .js/.css/image). That is
+// exactly what killed the app for some visitors: the host answered a missing
+// script with the HTML page, it got precached under the script's name, and
+// the bundle never ran. Returning null makes the precache install fail
+// instead, so the previous, working service worker stays in charge.
+addPlugins([{
+  cacheWillUpdate: async ({ request, response }) => {
+    if (!response || !response.ok) return null
+    const path = new URL(request.url).pathname
+    const isPage = path.endsWith('/') || path.endsWith('.html')
+    const isHtml = (response.headers.get('content-type') || '').includes('text/html')
+    return !isPage && isHtml ? null : response
+  },
+}])
 
 precacheAndRoute(self.__WB_MANIFEST)
 

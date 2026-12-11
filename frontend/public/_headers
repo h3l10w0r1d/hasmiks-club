@@ -3,6 +3,8 @@
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: SAMEORIGIN
 
-# Hashed build output never changes — cache it hard.
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# No long-lived Cache-Control on /assets/* on purpose. A one-year "immutable"
+# rule here once froze a wrong response (the HTML page served for a missing
+# script) into visitors' browsers, so the app never started for them. Pages'
+# default (revalidate with ETag) is cheap, and the service worker already
+# precaches the hashed assets for speed.

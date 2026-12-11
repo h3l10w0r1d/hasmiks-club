@@ -5,6 +5,10 @@ import * as Sentry from '@sentry/react'
 import './index.css'
 import App from './App.jsx'
 
+// Tells the self-repair script in index.html that the app bundle actually
+// ran. If it never gets set, that script clears the bad cache and reloads.
+window.__hcBooted = true
+
 // Static index.html ships a [data-default] title/description/canonical/OG
 // baseline for non-JS crawlers (react-helmet-async can only manage tags it
 // renders itself, so it can't remove these). Strip them the instant the app

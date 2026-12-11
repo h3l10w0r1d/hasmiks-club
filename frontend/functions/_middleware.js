@@ -37,7 +37,9 @@ export async function onRequest(context) {
   const { request, env, next } = context
   const { pathname } = new URL(request.url)
 
-  // Only GET/HEAD page navigations are interesting; assets pass through.
+  // Files (anything with an extension) pass straight through. A MISSING file
+  // must get a real 404 — never the HTML shell — which public/404.html now
+  // guarantees by switching off Pages' blanket SPA fallback.
   if (/\.[^/]*$/.test(pathname)) return next()
 
   if (isKnownRoute(pathname)) {
@@ -48,7 +50,16 @@ export async function onRequest(context) {
       const snap = await env.ASSETS.fetch(new URL(`${pathname}/`, request.url))
       if (snap.status === 200) return snap
     }
-    return next()
+    const res = await next()
+    if (res.status !== 404) return res
+    // A real app route with no prerendered file (/dashboard, /events/8, …):
+    // serve the app shell with 200. This used to be Pages' SPA fallback,
+    // which 404.html switched off so it no longer applies to missing files.
+    const shell = await env.ASSETS.fetch(new URL('/', request.url))
+    return new Response(shell.body, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    })
   }
 
   // Unknown path: serve the SPA shell with a genuine 404 status.

@@ -54,6 +54,40 @@
     <meta name="apple-mobile-web-app-title" content="Hasmik's Club" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <script defer src="https://analytics.haylingua.am/script.js" data-website-id="53087b8e-d82f-49ec-91d7-f5169a7137bd"></script>
+    <script>
+      /* Self-repair. src/main.jsx sets window.__hcBooted as it starts; module
+         scripts run before the load event, so if it's still unset shortly
+         after load, the app bundle never ran — almost always a bad cached copy
+         of it (e.g. HTML stored under the script's name). Then: re-download
+         the page's own assets past every cache, drop the service worker and
+         its caches, and reload. Once per tab (sessionStorage), so it can never
+         loop. Plain ES5 and no dependencies: it must work when nothing else does. */
+      (function () {
+        window.addEventListener('load', function () {
+          setTimeout(function () {
+            if (window.__hcBooted) return;
+            try {
+              if (sessionStorage.getItem('hc_repaired')) return;
+              sessionStorage.setItem('hc_repaired', '1');
+            } catch (e) { return; }
+            var urls = [].slice.call(document.querySelectorAll('script[src*="/assets/"],link[href*="/assets/"]'))
+              .map(function (el) { return el.src || el.href; });
+            var jobs = urls.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); });
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
+                return Promise.all(rs.map(function (r) { return r.unregister(); }));
+              }).catch(function () {}));
+            }
+            if (window.caches) {
+              jobs.push(caches.keys().then(function (ks) {
+                return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+              }).catch(function () {}));
+            }
+            Promise.all(jobs).then(function () { location.reload(); });
+          }, 1500);
+        });
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
