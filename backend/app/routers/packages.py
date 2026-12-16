@@ -373,8 +373,14 @@ async def package_callback(request: Request, db: Session = Depends(get_db)):
             is_success = ameriabank.is_paid(details)
             user = db.query(User).filter(User.id == row.user_id).first()
             if is_success and user:
-                _credit_package(row)
+                # Credit ONLY on the transition into paid. This callback is an
+                # unauthenticated GET that can be hit again for the same
+                # payment (refresh, back button, a bank retry, or anyone
+                # replaying the URL) — re-running _credit_package would reset
+                # credits_remaining to full and push expires_at out again,
+                # refilling credits the member has already spent.
                 if not was_already_paid:
+                    _credit_package(row)
                     _finalize_promo(db, row)
                 user.membership_status = "active"
                 if details.get("BindingID"):
